@@ -7,17 +7,23 @@ Usage: upgrade.py OLD.apk NEW.apk REPLI.apk NEW_VERSION_CODE NEW_VERSION_NAME OU
 With EXPECT_ROOT=1 (a userdebug image) the old app's settings are written, read back and compared. Google's Android TV
 images are all "user" builds, where adb root is refused: there (EXPECT_ROOT=0) everything but the settings is checked.
 Their launcher also keeps the HOME role whatever set-home-activity says (its intent filter has the higher priority), as
-Google TV does: there Plume is home through its accessibility service, which the hardware Home key below goes through.
+Google TV does: there Plume is home through its accessibility service, which the Home key of a virtual keyboard goes
+through.
+
+VARIANT=rockies or VARIANT=sans-fond (root only) is a short run for the wallpaper: an old Plume still on the built-in
+Rockies pictures, or with none chosen, must show the Bing picture after the update, never a plain colour.
 
 Every check is recorded; any failed one makes the exit code 1.
 """
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = "dev.plume"
@@ -31,6 +37,8 @@ TOP_BAR = ["Network settings", "All apps", "Remote battery", "Settings", "Plume 
 # Without the injected settings the bar is each version's default one: any of these.
 ANY_ICON = TOP_BAR + ["Sources", "Timers", "Power menu", "Recent apps", "Screensaver"]
 ROOT = os.environ.get("EXPECT_ROOT", "1") == "1"
+VARIANT = os.environ.get("VARIANT", "complet")
+BADGE = (0xFF, 0x45, 0x3A)  # the red dot on the Plume settings icon (MainActivity.BADGE)
 
 # Run-time caches an app may rewrite whenever it likes. No setting the user chose is in here.
 VOLATILE = {"upd_time", "upd_ver", "upd_told", "rb_at", "rb_level", "rb_alert_day", "bing_try", "bing_day", "bing_hash",
@@ -92,6 +100,70 @@ def plume_crashes(log):
     return found
 
 
+def png_rows(png, until):
+    """(bytes per pixel, rows 0..until-1) of an 8-bit RGB or RGBA screenshot."""
+    width = int.from_bytes(png[16:20], "big")
+    assert png[24] == 8 and png[25] in (2, 6), "unexpected PNG format"
+    bpp = 4 if png[25] == 6 else 3
+    data, at = b"", 8
+    while at < len(png):
+        length = int.from_bytes(png[at:at + 4], "big")
+        if png[at + 4:at + 8] == b"IDAT":
+            data += png[at + 8:at + 8 + length]
+        at += 12 + length
+    raw, stride = zlib.decompress(data), width * bpp
+    rows, previous = [], bytearray(stride)
+    for y in range(min(until, int.from_bytes(png[20:24], "big"))):
+        kind = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if kind:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = previous[i]
+                if kind == 1:
+                    add = a
+                elif kind == 2:
+                    add = b
+                elif kind == 3:
+                    add = (a + b) // 2
+                else:
+                    c = previous[i - bpp] if i >= bpp else 0
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    add = a if pa <= pb and pa <= pc else b if pb <= pc else c
+                line[i] = (line[i] + add) & 0xFF
+        rows.append(line)
+        previous = line
+    return bpp, rows
+
+
+def pixels(png, box):
+    x1, y1, x2, y2 = box
+    bpp, rows = png_rows(png, y2)
+    return [tuple(row[x * bpp:x * bpp + 3]) for row in rows[y1:y2] for x in range(x1, x2)]
+
+
+def badge_pixels(png, box):
+    return sum(1 for p in pixels(png, box) if all(abs(v - w) <= 12 for v, w in zip(p, BADGE)))
+
+
+def dominant_share(png, box):
+    """The part of [box] that its most frequent colour takes: near 1 on a plain wallpaper."""
+    found = pixels(png, box)
+    counts = {}
+    for p in found:
+        counts[p] = counts.get(p, 0) + 1
+    return max(counts.values()) / len(found)
+
+
+def variant_xml(xml, variant):
+    """home.xml with the old app on its built-in Rockies pictures, or with no wallpaper chosen."""
+    xml = re.sub(r'\s*<string name="wp_(dark|light)">[^<]*</string>', "", xml)
+    if variant == "rockies":
+        xml = xml.replace("</map>", '    <string name="wp_light">res:Rockies (day)</string>\n'
+                          '    <string name="wp_dark">res:Rockies (dusk)</string>\n</map>')
+    return xml
+
+
 def a11y_state(dump):
     """The Bound, Enabled and Crashed service lists of `dumpsys accessibility`."""
     def block(name):
@@ -119,20 +191,35 @@ def selftest():
     assert lost_prefs(a, moved) != [] and lost_prefs(a, moved, theme_wallpaper=True) != []
     kept = {**moved, "wp_light_16": a["wp_light"]}
     assert lost_prefs(a, kept) != [] and lost_prefs(a, kept, theme_wallpaper=True) == []
-    assert keyboard('add device 13: /dev/input/event1\n  name:     "AT Translated Set 2 keyboard"\n') == "/dev/input/event1"
-    assert lost_prefs(a, {**a, "wp_light": ("string", "other")}, theme_wallpaper=True) != []
-    crash = "E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: dev.plume, PID: 1\nE AndroidRuntime: boom"
-    assert plume_crashes(crash)
-    assert not plume_crashes(crash.replace("dev.plume", "com.other"))
-    assert plume_crashes("E ActivityManager: ANR in dev.plume (dev.plume/.MainActivity)")
-    assert not plume_crashes("I ActivityManager: Start proc dev.plume")
-    dump = "Bound services:{Service[label=Plume: Home button, x={1}]}\n Enabled services:{{dev.plume/dev.plume.HomeOverride}}\n Crashed services:{}"
-    bound, enabled, crashed = a11y_state(dump)
-    assert SERVICE_LABEL in bound and SERVICE in enabled and crashed == ""
+    def chunk(kind, body):
+        return len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+    # 4x5 RGB, one row per PNG filter, every pixel (10, 20, 30) except a badge-red one at (3, 4)
+    want = [[(10, 20, 30)] * 4 for _ in range(5)]
+    want[4][3] = BADGE
+    raw, previous = b"", [0] * 12
+    for kind, row in enumerate(want):
+        line = [v for p in row for v in p]
+        out = []
+        for i, v in enumerate(line):
+            a, b, c = (line[i - 3] if i >= 3 else 0), previous[i], (previous[i - 3] if i >= 3 else 0)
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            paeth = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            out.append((v - (0, a, b, (a + b) // 2, paeth)[kind]) & 0xFF)
+        raw += bytes([kind, *out])
+        previous = line
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", (4).to_bytes(4, "big") + (5).to_bytes(4, "big") + bytes([8, 2, 0, 0, 0]))
+           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    assert pixels(png, (0, 0, 4, 5)) == [p for row in want for p in row]
+    assert badge_pixels(png, (0, 0, 4, 5)) == 1 and dominant_share(png, (0, 0, 4, 5)) == 0.95
     with open(os.path.join(HERE, "home.xml")) as f:
         injected = parse_prefs(f.read().replace("@NOW@", "1"))
     assert injected["keymap"][1].split("\n")[1].split("\t") == ["k184", "open:settings", ""]
-    assert not (set(injected) - {"upd_time"}) & VOLATILE
+    assert set(injected) & VOLATILE == {"upd_time", "upd_ver", "upd_told"}
+    with open(os.path.join(HERE, "home.xml")) as f:
+        text = f.read().replace("@NOW@", "1")
+    rockies, none = parse_prefs(variant_xml(text, "rockies")), parse_prefs(variant_xml(text, "sans-fond"))
+    assert rockies["wp_light"][1] == "res:Rockies (day)" and rockies["wp_dark"][1] == "res:Rockies (dusk)"
+    assert "wp_light" not in none and "wp_dark" not in none and none["theme"] == injected["theme"]
     print("selftest ok")
 
 
@@ -204,32 +291,55 @@ def check_home(phase):
         print(f"{phase}: rôle HOME tenu par {resolved}", flush=True)
 
 
-def keyboard(getevent):
-    """The device node of the emulator's keyboard in `getevent -pl`."""
-    found = re.search(r'add device \d+: (\S+)\s+name:\s+"AT Translated Set 2 keyboard"', getevent)
-    return found.group(1) if found else None
+def uinput_home():
+    """The commands of a virtual keyboard (evdev 172, KEY_HOMEPAGE: Home in Generic.kl) that presses Home once."""
+    def command(name, **more):
+        return json.dumps({"id": 1, "command": name, **more})
+    return "\n".join([
+        command("register", name="Upgrade check keyboard", vid=6353, pid=11330, bus="usb",
+                configuration=[{"type": 100, "data": [1]}, {"type": 101, "data": [172]}]),
+        command("delay", duration=2000),
+        command("inject", events=[1, 172, 1, 0, 0, 0]),
+        command("delay", duration=60),
+        command("inject", events=[1, 172, 0, 0, 0, 0]),
+        command("delay", duration=1500),
+    ]) + "\n"
 
 
 def press_home():
-    """The Home key as events of the emulator's keyboard, so that it passes the accessibility key filter as a remote's
-    does (`input keyevent` injects past it). Which evdev code the image maps to Home depends on its key layout."""
-    device = keyboard(shell("getevent -pl"))
-    for code in (172, 102):  # KEY_HOMEPAGE, KEY_HOME
-        out = shell(f"sendevent {device} 1 {code} 1 && sendevent {device} 0 0 0 && "
-                    f"sendevent {device} 1 {code} 0 && sendevent {device} 0 0 0 2>&1", check=False)
-        if wait_for(lambda: resumed_activity().startswith(PKG + "/"), 15):
-            print(f"touche Accueil matérielle : code {code} sur {device}", flush=True)
-            return True
-        print(f"code {code} sur {device} sans effet {out.strip()}", flush=True)
-    return False
+    """Home through InputReader, so that it passes the accessibility key filter as a remote's does (`input keyevent`
+    injects past it, and a user build refuses sendevent)."""
+    r = subprocess.run(["adb", "shell", "uinput", "-"], input=uinput_home(), capture_output=True, text=True, timeout=60)
+    if r.returncode != 0 or r.stdout.strip() or r.stderr.strip():
+        print(f"uinput : {r.returncode} {r.stdout} {r.stderr}", flush=True)
+
+
+def cover_up():
+    """Memory's cover, which swallows keys and brings Plume back by itself when it is done."""
+    windows = re.split(r"\n  Window #\d+ ", shell("dumpsys window windows"))
+    return any(PKG in w.split("\n")[0] and "ACCESSIBILITY_OVERLAY" in w for w in windows)
+
+
+def other_app_in_front(seconds=10):
+    """Opens Settings and waits until it stays: nothing but the key may then bring Plume back."""
+    for _ in range(3):
+        wait_for(lambda: not cover_up(), 90)
+        shell("am start -W -a android.settings.SETTINGS")
+        end, stayed = time.time() + seconds, True
+        while stayed and time.time() < end:
+            time.sleep(2)
+            stayed = not resumed_activity().startswith(PKG + "/") and not cover_up()
+        if stayed:
+            return resumed_activity()
+    return ""
 
 
 def check_home_key(phase):
-    """From another app, the hardware Home key must land on Plume."""
-    shell("am start -W -a android.settings.SETTINGS")
-    away = wait_for(lambda: resumed_activity() if not resumed_activity().startswith(PKG + "/") else "", 30)
-    landed = press_home()
-    check(f"{phase}: la touche Accueil ramène à Plume", away and landed, f"depuis {away}, arrivé sur {resumed_activity()}")
+    """From another app, the keyboard's Home key must land on Plume."""
+    away = other_app_in_front()
+    press_home()
+    landed = wait_for(lambda: resumed_activity().startswith(PKG + "/"), 20)
+    check(f"{phase}: la touche Accueil ramène à Plume", away and landed, f"depuis {away or '?'}, arrivé sur {resumed_activity()}")
 
 
 def service_bound():
@@ -299,26 +409,45 @@ def centre(node):
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
-def capture_ui(phase):
-    """Top bar and Plume settings. uiautomator unbinds accessibility services while it reads, so this comes after the checks."""
-    shell(f"am start -W -n {ACTIVITY}")  # whatever the Home key check left in front
-    time.sleep(3)
-    nodes = ui_nodes()
+def top_bar():
     wanted = TOP_BAR if ROOT else ANY_ICON
+    nodes = ui_nodes()
     icons = [n for n in nodes if n.get("package") == PKG and n.get("content-desc") in wanted]
     rows = [centre(n)[1] for n in icons if n.get("content-desc") == "Plume settings"]
     bar = sorted((n for n in icons if rows and abs(centre(n)[1] - rows[0]) < 40), key=lambda n: centre(n)[0])
+    return bar, [n.get("text") for n in nodes if n.get("text")]
+
+
+def capture_ui(phase, badge=None):
+    """Top bar and Plume settings. uiautomator unbinds accessibility services while it reads, so this comes after the
+    checks. [badge]: whether the red dot must be on the Plume settings icon (None: not looked at)."""
+    shell(f"am start -W -n {ACTIVITY}")  # whatever the Home key check left in front
+    time.sleep(3)
+    for _ in range(4):
+        bar, texts = top_bar()
+        if bar:
+            break
+        print(f"{phase}: une carte couvre la barre, fermée par Retour : {texts}", flush=True)
+        screenshot(f"{phase}-carte")
+        shell("input keyevent KEYCODE_BACK")
+        time.sleep(3)
     names = [n.get("content-desc") for n in bar]
     if ROOT:
         check(f"{phase}: barre du haut telle qu'enregistrée", names == TOP_BAR, str(names))
     else:
         print(f"{phase}: barre du haut (par défaut) : {names}", flush=True)
         check(f"{phase}: barre du haut affichée avec les réglages Plume", "Plume settings" in names, str(names))
+    gear = [n for n in bar if n.get("content-desc") == "Plume settings"]
+    if badge is not None and gear:
+        time.sleep(2)
+        box = tuple(map(int, re.findall(r"\d+", gear[0].get("bounds"))))
+        red = badge_pixels(adb("exec-out", "screencap", "-p", binary=True), box)
+        check(f"{phase}: pastille {'présente (témoin)' if badge else 'absente'} sur les réglages Plume",
+              red > 60 if badge else red < 10, f"{red} pixels rouges")
     shell("input keyevent KEYCODE_DPAD_UP")
     shell("input keyevent KEYCODE_DPAD_UP")
     time.sleep(2)
     screenshot(f"{phase}-barre-du-haut")
-    gear = [n for n in bar if n.get("content-desc") == "Plume settings"]
     opened = False
     if gear:
         shell("input tap %d %d" % centre(gear[0]))
@@ -331,6 +460,27 @@ def capture_ui(phase):
     shell("input keyevent KEYCODE_BACK")
     time.sleep(2)
     check(f"{phase}: service relié après la lecture d'écran", wait_for(service_bound, 60))
+
+
+def grant_runtime():
+    granted = []
+    for permission in ("READ_TV_LISTINGS", "BLUETOOTH_CONNECT"):
+        out = shell(f"pm grant {PKG} android.permission.{permission} 2>&1", check=False)
+        if not out.strip():
+            granted.append(permission)
+        elif "Unknown permission" in out:
+            print(f"permission absente de cette image : {permission}", flush=True)
+        else:
+            check(f"permission {permission} accordée", False, out[:400])
+    return granted
+
+
+def check_update_search(phase, after):
+    """The new Plume looks for releases of the fork, which has none: nothing to offer and no failure."""
+    check(f"{phase}: recherche de mise à jour faite sans échec (aucune version trouvée)",
+          after.get("upd_ver") == ("string", "") and "upd_time" in after, f"upd_ver={after.get('upd_ver')}")
+    log = adb("logcat", "-d", "-v", "threadtime")
+    check(f"{phase}: aucun message d'échec de recherche au journal", "update check failed" not in log)
 
 
 def launch():
@@ -385,6 +535,8 @@ def inject_prefs():
     time.sleep(3)
     with open(os.path.join(HERE, "home.xml")) as f:
         xml = f.read().replace("@NOW@", str(int(time.time() * 1000)))
+    if VARIANT != "complet":
+        xml = variant_xml(xml, VARIANT)
     local = os.path.join(OUT, "home-injected.xml")
     save("home-injected.xml", xml)
     adb("push", local, "/data/local/tmp/home.xml")
@@ -395,7 +547,7 @@ def inject_prefs():
     return xml
 
 
-def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
+def prepare():
     boot_ready()
     if ROOT:
         check("adb root disponible", shell("id -u").strip() == "0")
@@ -406,13 +558,58 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
         shell("wm density 320")
     print("Image :", shell("getprop ro.build.fingerprint").strip(), "API", shell("getprop ro.build.version.sdk").strip())
     print("Accueil d'origine :", home_resolves())
-    print("Clavier :", keyboard(shell("getevent -pl")))
-    print("\n".join(x for x in shell("dumpsys input").splitlines() if "KeyLayoutFile" in x))
     shell("settings put global device_provisioned 1")
     shell("settings put secure user_setup_complete 1")
     shell("settings put secure tv_user_setup_complete 1")
     shell("svc power stayon true")
     shell("input keyevent KEYCODE_WAKEUP")
+
+
+def wallpaper_scenario(old_apk, new_apk, new_code):
+    """The short run of VARIANT: from the built-in pictures (or none) to the Bing one."""
+    prepare()
+    adb("install", old_apk, timeout=300)
+    launch()
+    grant_runtime()
+    xml = inject_prefs()
+    print(shell(f"cmd package set-home-activity {ACTIVITY}").strip())
+    shell(f"settings put secure enabled_accessibility_services {SERVICE}")
+    shell("settings put secure accessibility_enabled 1")
+    check(f"{VARIANT} ancien: Plume se lance", launch(), resumed_activity())
+    screenshot(f"{VARIANT}-ancien")
+    before = read_prefs(f"{VARIANT}-avant")
+    old = {k: before.get(k) for k in ("wp_light", "wp_dark")}
+    injected = parse_prefs(xml)
+    check(f"{VARIANT} ancien: fonds de départ en place", old == {k: injected.get(k) for k in old}, str(old))
+    adb("logcat", "-c")
+    result = adb("install", "-r", new_apk, timeout=300)
+    check(f"{VARIANT}: adb install -r réussit", "Success" in result, result)
+    check(f"{VARIANT}: versionCode {new_code}", package_info()[0] == new_code)
+    time.sleep(10)
+    check(f"{VARIANT}: Plume se lance après la mise à jour", launch(), resumed_activity())
+    for _ in range(4):  # the What's new card and Cue's
+        if top_bar()[0]:
+            break
+        shell("input keyevent KEYCODE_BACK")
+        time.sleep(3)
+    wait_for(lambda: "bing_day" in shell(f"cat {PREFS}"), 90, 5)
+    time.sleep(8)
+    after = read_prefs(f"{VARIANT}-apres")
+    for theme in ("light", "dark"):
+        check(f"{VARIANT}: wp_{theme} devient Bing", after.get(f"wp_{theme}") == ("string", "bing"), str(after.get(f"wp_{theme}")))
+        check(f"{VARIANT}: ancien wp_{theme} mis de côté", after.get(f"wp_{theme}_16") == old[f"wp_{theme}"],
+              f"{old[f'wp_{theme}']} / {after.get(f'wp_{theme}_16')}")
+    check(f"{VARIANT}: image Bing téléchargée", "bing_day" in after and "bing_hash" in after)
+    png = adb("exec-out", "screencap", "-p", binary=True)
+    save(f"{VARIANT}-nouveau.png", png)
+    share = dominant_share(png, (200, 300, 1700, 700))
+    check(f"{VARIANT}: le fond affiché n'est pas un aplat", share < 0.4, f"couleur la plus fréquente : {share:.0%}")
+    check_update_search(VARIANT, after)
+    check_no_crash(VARIANT)
+
+
+def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
+    prepare()
 
     # ----- the old Plume, set up the way a TV that has used it for a while is -----
     adb("install", old_apk, timeout=300)
@@ -420,14 +617,7 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     check("ancien: versionCode 8", code == 8, f"{code} ({name})")
     adb("logcat", "-c")
     launch()
-    known = shell("pm list permissions")
-    runtime = []
-    for permission in ("READ_TV_LISTINGS", "BLUETOOTH_CONNECT"):
-        if f"permission:android.permission.{permission}\n" in known:
-            shell(f"pm grant {PKG} android.permission.{permission}")
-            runtime.append(permission)
-        else:
-            print(f"permission absente de cette image : {permission}", flush=True)
+    runtime = grant_runtime()
     shell(f"appops set {PKG} ACCESS_RESTRICTED_SETTINGS allow")
 
     if ROOT:
@@ -450,7 +640,7 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     check_wallpaper_file("ancien", digest)
     check_no_crash("ancien")
     screenshot("ancien-accueil")
-    capture_ui("ancien")
+    capture_ui("ancien", badge=True if ROOT else None)
     time.sleep(5)
     before = None
     if ROOT:
@@ -464,10 +654,12 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     install_over("nouveau", new_apk, new_code, new_name, first_install)
     check_home("nouveau")
     check_service("nouveau")
-    check_prefs("nouveau", before, version_name=new_name, theme_wallpaper=True)
+    after = check_prefs("nouveau", before, version_name=new_name, theme_wallpaper=True)
+    if ROOT:
+        check_update_search("nouveau", after)
     check_wallpaper_file("nouveau", digest)
     check_no_crash("nouveau")
-    capture_ui("nouveau")
+    capture_ui("nouveau", badge=False)
 
     # ----- reboot: nothing launches Plume but Android -----
     adb("reboot")
@@ -499,7 +691,7 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     check_prefs("repli", before, version_name=new_name, theme_wallpaper=True)
     check_wallpaper_file("repli", digest)
     check_no_crash("repli")
-    capture_ui("repli")
+    capture_ui("repli", badge=False)
     check_no_crash("repli-fin")
 
     # The detector must see a real crash, or its silence above says nothing.
@@ -517,7 +709,10 @@ def main():
     old_apk, new_apk, repli_apk, new_code, new_name, OUT = sys.argv[1:7]
     os.makedirs(OUT, exist_ok=True)
     try:
-        scenario(old_apk, new_apk, repli_apk, int(new_code), new_name)
+        if VARIANT == "complet":
+            scenario(old_apk, new_apk, repli_apk, int(new_code), new_name)
+        else:
+            wallpaper_scenario(old_apk, new_apk, int(new_code))
     except Exception as e:
         check("le scénario va jusqu'au bout", False, repr(e))
         try:

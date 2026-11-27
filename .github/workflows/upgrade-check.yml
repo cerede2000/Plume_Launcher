@@ -135,7 +135,8 @@ jobs:
 
   # No secret reaches this job.
   # Google's Android TV images are all "user" builds, which refuse adb root, so the settings cannot be written or read
-  # there. Two runs: the TV image for everything else, and an AOSP userdebug image of the same Android 14 for the settings.
+  # there. Runs: the TV image for everything else, and an AOSP userdebug image of the same Android 14 for the settings,
+  # plus two short ones there for the wallpaper (old built-in pictures, or none chosen).
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
@@ -148,10 +149,22 @@ jobs:
             image: system-images;android-34;android-tv;x86
             device: tv_1080p
             root: 0
+            variant: complet
           - name: aosp-root
             image: system-images;android-34;default;x86_64
             device: pixel_c
             root: 1
+            variant: complet
+          - name: fond-rockies
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
+            variant: rockies
+          - name: fond-absent
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
+            variant: sans-fond
     steps:
       - uses: actions/checkout@v5
 
@@ -196,10 +209,11 @@ jobs:
           sleep 30
           pgrep -f 'qemu-system' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
 
-      - name: Old, then new over it, reboot, then the fallback
+      - name: Old, then new over it (the full runs reboot, then go back with the fallback)
         env:
           NEW_NAME: ${{ needs.build.outputs.new_name }}
           EXPECT_ROOT: ${{ matrix.root }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           echo "New source: ${{ needs.build.outputs.new_sha }}"
           python3 -u .github/upgrade-check/upgrade.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures

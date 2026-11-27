@@ -11,6 +11,9 @@
     <boolean name="lang_chosen" value="true" />
     <string name="seen_notes">1.6</string>
     <long name="upd_time" value="@NOW@" />
+    <!-- The old build found 1.8 in the maintainer's releases: a red dot on Plume settings until the update. -->
+    <string name="upd_ver">1.8</string>
+    <string name="upd_told">1.8</string>
 
     <!-- Light/dark and wallpaper -->
     <string name="theme">dark</string>
