@@ -212,6 +212,18 @@
                 android:src="@drawable/ms_bedtime"
                 android:visibility="gone" />
 
+            <!-- Plays the show of the Shows wallpaper. Hidden until it is added from the top bar's menu, and while another wallpaper is on. -->
+            <ImageView
+                android:id="@+id/playButton"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/play_featured"
+                android:focusable="true"
+                android:padding="8dp"
+                android:src="@drawable/ic_play"
+                android:visibility="gone" />
+
             <!-- The battery of the remote, read over Bluetooth. Hidden until it is added from the top bar's menu. -->
             <ImageView
                 android:id="@+id/batteryButton"

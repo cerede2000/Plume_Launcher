@@ -520,6 +520,7 @@ class MainActivity : Activity() {
             R.id.timerButton to { isl.menu(findViewById(R.id.timerButton)) },
             R.id.recentsButton to { openAllApps(recent = true) },
             R.id.screensaverButton to { startScreensaver() },
+            R.id.playButton to { playFeatured() },
             R.id.batteryButton to { refreshRemoteBattery(force = true) },
         )) findViewById<ImageView>(id).apply {
             setColorFilter(fg)
@@ -2676,7 +2677,8 @@ class MainActivity : Activity() {
             }
             val edit = prefs.edit().putLong("wp_show_at", System.currentTimeMillis())
             if (chosen != null) {
-                edit.putString("wp_show_key", showKey(chosen)).putString("wp_show_title", chosen.title)
+                edit.putString("wp_show_key", showKey(chosen)).putString("wp_show_title", chosen.title).putString("wp_show_sub", chosen.sub)
+                    .putString("wp_show_intent", chosen.intent).putString("wp_show_pkg", chosen.pkg) // for the Play icon and key
             }
             edit.apply()
             ui.post {
@@ -2714,18 +2716,27 @@ class MainActivity : Activity() {
     private fun dropShowsIfUnused() {
         if (currentWallpaper(false) == ShowsWall.CHOICE || currentWallpaper(true) == ShowsWall.CHOICE) return
         ShowsWall.clear(this)
-        prefs.edit().remove("wp_show_key").remove("wp_show_at").remove("wp_show_title").apply()
+        prefs.edit().remove("wp_show_key").remove("wp_show_at").remove("wp_show_title")
+            .remove("wp_show_sub").remove("wp_show_intent").remove("wp_show_pkg").apply()
     }
 
     /** The show on screen as the wallpaper, or null when another wallpaper is on or no picture was found yet. */
     private fun featuredTitle() = prefs.getString("wp_show_title", null)?.takeIf { currentWallpaper() == ShowsWall.CHOICE && ShowsWall.file(this).exists() }
 
-    /** "Featured: …" under the weather: the show whose picture is the wallpaper. */
+    /** "Featured: …" under the weather, and the Play icon of the top bar (which only shows then). */
     private fun updateFeatured() {
         val title = featuredTitle()
         val v = findViewById<TextView>(R.id.featured)
         v.text = title?.let { getString(R.string.featured_now, it) }.orEmpty()
         v.visibility = if (title == null) View.GONE else View.VISIBLE
+        // Only when Play comes or goes: laying the bar out again takes its icons off and puts them back.
+        val playOn = findViewById<View>(R.id.playButton).visibility == View.VISIBLE
+        if (!topEditing && playOn != (R.id.playButton in shownTop())) applyTopBar()
+    }
+
+    private fun playFeatured() {
+        val intent = prefs.getString("wp_show_intent", null) ?: return toast(getString(R.string.nothing_featured))
+        open(Prog(prefs.getString("wp_show_title", "")!!, prefs.getString("wp_show_sub", "")!!, 0, null, intent, prefs.getString("wp_show_pkg", null)))
     }
 
     // ---------- the remote's battery in the top bar (see RemoteBattery) ----------
@@ -2862,7 +2873,8 @@ class MainActivity : Activity() {
             },
         ) + Remap.MEDIA.map { (k, v) -> row("media:$k", getString(v.second)) } +
             Remap.SYS.map { (k, v) -> row("sys:$k", getString(v.second)) } +
-            Remap.OPEN.map { (k, v) -> row("open:$k", getString(v.second)) }
+            Remap.OPEN.map { (k, v) -> row("open:$k", getString(v.second)) } +
+            row("show", getString(R.string.play_featured))
         showPage(getString(if (hold) R.string.key_long else R.string.key_short), rows) { keyPage(id, if (hold) 1 else 0) }
     }
 
@@ -5614,20 +5626,21 @@ class MainActivity : Activity() {
     /** The bar's icons in their default order, with the key each is saved under. */
     private val TOP_KEYS = linkedMapOf(R.id.wifi to "wifi", R.id.sourcesButton to "sources", R.id.allAppsButton to "apps",
         R.id.systemSettings to "system", R.id.launcherSettings to "plume", R.id.timerButton to "timer", R.id.powerButton to "power",
-        R.id.recentsButton to "recents", R.id.screensaverButton to "screensaver", R.id.batteryButton to "battery")
+        R.id.recentsButton to "recents", R.id.screensaverButton to "screensaver", R.id.playButton to "play", R.id.batteryButton to "battery")
 
     /** The icons the bar shows, in order: the saved list, or all of them. Plume settings is always on it. */
     private fun topOrder(): List<Int> {
         val all = TOP_KEYS.values.toList()
-        // Power, Recent apps, Screensaver and the remote's battery are not on the bar until someone adds them.
-        return keys(TopBar.parse(prefs.getString("top_bar", null), all, all - setOf("power", "recents", "screensaver", "battery"), "plume"))
+        // Power, Recent apps, Screensaver, Play and the remote's battery are not on the bar until someone adds them.
+        return keys(TopBar.parse(prefs.getString("top_bar", null), all, all - setOf("power", "recents", "screensaver", "play", "battery"), "plume"))
     }
 
     private fun hasSources() = sources.isNotEmpty() || cvteSourcePanel != null
 
-    /** What is really on screen: Sources stays out while there is nothing to open, and no more than [TopBar.MAX] icons. */
-    internal fun shownTop(order: List<Int> = topOrder()) =
-        keys(TopBar.cap(keyList(order.filter { it != R.id.sourcesButton || hasSources() }), "plume"))
+    /** What is really on screen: Sources stays out while there is nothing to open, Play while no show is featured, and no more than [TopBar.MAX] icons. */
+    internal fun shownTop(order: List<Int> = topOrder()) = keys(TopBar.cap(keyList(order.filter {
+        (it != R.id.sourcesButton || hasSources()) && (it != R.id.playButton || featuredTitle() != null)
+    }), "plume"))
 
     /** Puts the icons in [order], hides the others, and gives the first one on screen no left margin. */
     private fun applyTopBar(order: List<Int> = topOrder()) {
@@ -5710,8 +5723,9 @@ class MainActivity : Activity() {
 
     private fun startTopEdit(v: View) {
         val shown = shownTop()
-        // Icons past the limit leave the saved list, so the panel offers them again. Sources with no input keeps its place.
-        topLive = topOrder().filter { it in shown || it == R.id.sourcesButton && !hasSources() }
+        // Icons past the limit leave the saved list, so the panel offers them again. Sources with no input and Play with no
+        // featured show keep their places.
+        topLive = topOrder().filter { it in shown || it == R.id.sourcesButton && !hasSources() || it == R.id.playButton && featuredTitle() == null }
         saveTopOrder(topLive)
         val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
         val panel = menuSurface()
@@ -5758,8 +5772,10 @@ class MainActivity : Activity() {
     private fun barIcon(): View = lastTop?.takeIf { it.parent === wifi.parent && it.visibility == View.VISIBLE }
         ?: findViewById(R.id.launcherSettings)
 
-    /** The icons not on the bar. Sources only on a TV with an input: elsewhere it would not show once added. */
-    private fun trayList() = TOP_KEYS.keys.filter { it !in topLive && (it != R.id.sourcesButton || hasSources()) }
+    /** The icons not on the bar. Sources only on a TV with an input, Play only with a featured show: otherwise they would not show once added. */
+    private fun trayList() = TOP_KEYS.keys.filter {
+        it !in topLive && (it != R.id.sourcesButton || hasSources()) && (it != R.id.playButton || featuredTitle() != null)
+    }
 
     private fun fillTray(focus: Int? = null) {
         val row = trayIcons ?: return
@@ -5794,6 +5810,7 @@ class MainActivity : Activity() {
         trayName?.text = when {
             out != null -> getString(R.string.top_replaces, name, findViewById<View>(out).contentDescription)
             id == R.id.launcherSettings -> getString(R.string.top_always, name)
+            id == R.id.playButton -> "$name · ${getString(R.string.shows_with_wallpaper)}"
             else -> name
         }
         trayHint?.text = getString(when {

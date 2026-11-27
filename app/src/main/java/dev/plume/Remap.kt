@@ -15,7 +15,8 @@ import android.widget.Toast
 /**
  * Remote key remapping. Plume's Home key service already sees every key before any app does, so a key mapped
  * here is handled there: [Entry.short] runs on a press and [Entry.long] on a hold ("" when unset). An action is
- * "none" (swallow the key), "app:<package>", "hdmi:<input id>", "media:<name>", "sys:<name>" or "open:<place>" (Plume or Android Settings).
+ * "none" (swallow the key), "app:<package>", "hdmi:<input id>", "media:<name>", "sys:<name>", "open:<place>" (Plume or Android Settings)
+ * or "show" (play the show of the Shows wallpaper).
  * Kept in one preference string ("home"/"keymap", a line per key) and in memory only once a key is pressed.
  */
 object Remap {
@@ -189,6 +190,9 @@ object Remap {
                         .addCategory(Intent.CATEGORY_HOME).putExtra(if (arg == "recents") OPEN_RECENT_APPS else OPEN_ALL_APPS, true)
                     s.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
+                "show" -> store(s).getString("wp_show_intent", null)?.let {
+                    s.startActivity(Intent.parseUri(it, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
             }
         } catch (e: Exception) {
             if (action == "media:mute") Toast.makeText(s, R.string.mute_unavailable, Toast.LENGTH_LONG).show()
@@ -223,6 +227,7 @@ object Remap {
             "media" -> MEDIA[arg]?.let { c.getString(it.second) } ?: arg
             "sys" -> SYS[arg]?.let { c.getString(it.second) } ?: arg
             "open" -> OPEN[arg]?.let { c.getString(it.second) } ?: arg
+            "show" -> c.getString(R.string.play_featured)
             else -> action
         }
     }
