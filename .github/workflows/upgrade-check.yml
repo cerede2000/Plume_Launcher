@@ -134,10 +134,24 @@ jobs:
           if-no-files-found: error
 
   # No secret reaches this job.
+  # Google's Android TV images are all "user" builds, which refuse adb root, so the settings cannot be written or read
+  # there. Two runs: the TV image for everything else, and an AOSP userdebug image of the same Android 14 for the settings.
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tv
+            image: system-images;android-34;android-tv;x86
+            device: tv_1080p
+            root: 0
+          - name: aosp-root
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
     steps:
       - uses: actions/checkout@v5
 
@@ -165,30 +179,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Start an Android TV emulator
+      - name: Start the emulator
+        env:
+          IMAGE: ${{ matrix.image }}
+          DEVICE: ${{ matrix.device }}
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-[0-9]+[^ |]*;(android-tv|google-tv);x86(_64)?' | sort -u > "$RUNNER_TEMP/images.txt"
-          cat "$RUNNER_TEMP/images.txt"
-          # adb root, needed to write the old app's settings, only works on a userdebug (or eng) image. Take the TV
-          # image closest to the TCL's Android 14 that is one; each image's build.prop says what it is.
-          yes | "$tools/sdkmanager" "platform-tools" "emulator" > /dev/null
-          image=""
-          for candidate in "android-34;android-tv;x86" "android-33;android-tv;x86" "android-36;android-tv;x86_64" \
-                           "android-31;android-tv;x86" "android-30;android-tv;x86" "android-29;android-tv;x86"; do
-            candidate="system-images;$candidate"
-            grep -qxF "$candidate" "$RUNNER_TEMP/images.txt" || continue
-            yes | "$tools/sdkmanager" "$candidate" > /dev/null
-            dir="$ANDROID_HOME/${candidate//;//}"
-            type=$(grep -hE '^ro(\.system)?\.build\.(type|fingerprint)=' "$dir/build.prop" | tr '\n' ' ')
-            echo "$candidate: $type"
-            if grep -qE 'build\.type=(userdebug|eng)|:(userdebug|eng)/' <<< "$type"; then image="$candidate"; break; fi
-          done
-          if [ -z "$image" ]; then echo "::error::No Android TV image allows adb root"; exit 1; fi
-          echo "Using $image"
+          yes | "$tools/sdkmanager" "platform-tools" "emulator" "$IMAGE" > /dev/null
+          grep -hE '^ro(\.system)?\.build\.(type|fingerprint)=' "$ANDROID_HOME/${IMAGE//;//}/build.prop"
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$tools/avdmanager" create avd --force -n tv -k "$image" -d tv_1080p
+          echo no | "$tools/avdmanager" create avd --force -n tv -k "$IMAGE" -d "$DEVICE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
             -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -198,6 +199,7 @@ jobs:
       - name: Old, then new over it, reboot, then the fallback
         env:
           NEW_NAME: ${{ needs.build.outputs.new_name }}
+          EXPECT_ROOT: ${{ matrix.root }}
         run: |
           echo "New source: ${{ needs.build.outputs.new_sha }}"
           python3 -u .github/upgrade-check/upgrade.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures
@@ -211,6 +213,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: upgrade-captures
+          name: upgrade-captures-${{ matrix.name }}
           path: captures/
           if-no-files-found: error

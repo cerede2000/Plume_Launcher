@@ -4,6 +4,9 @@
 Usage: upgrade.py OLD.apk NEW.apk REPLI.apk NEW_VERSION_CODE NEW_VERSION_NAME OUT_DIR
        upgrade.py --selftest
 
+With EXPECT_ROOT=1 (a userdebug image) the old app's settings are written, read back and compared. Google's Android TV
+images are all "user" builds, where adb root is refused: there (EXPECT_ROOT=0) everything but the settings is checked.
+
 Every check is recorded; any failed one makes the exit code 1.
 """
 import hashlib
@@ -23,6 +26,9 @@ PREFS = f"/data/data/{PKG}/shared_prefs/home.xml"
 WALLPAPER = f"/sdcard/Android/data/{PKG}/files/wallpapers/andes.jpg"
 # What the saved top_bar must show: "play" only shows while a featured show exists, so not here.
 TOP_BAR = ["Network settings", "All apps", "Remote battery", "Settings", "Plume settings"]
+# Without the injected settings the bar is each version's default one: any of these.
+ANY_ICON = TOP_BAR + ["Sources", "Timers", "Power menu", "Recent apps", "Screensaver"]
+ROOT = os.environ.get("EXPECT_ROOT", "1") == "1"
 
 # Run-time caches an app may rewrite whenever it likes. No setting the user chose is in here.
 VOLATILE = {"upd_time", "upd_ver", "upd_told", "rb_at", "rb_level", "rb_alert_day", "bing_try", "bing_day", "bing_hash",
@@ -229,6 +235,8 @@ def read_prefs(name):
 
 
 def check_prefs(phase, before, **allowed):
+    if not ROOT:
+        return None
     after = read_prefs(phase)
     lost = lost_prefs(before, after, **allowed)
     changed = {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)}
@@ -262,9 +270,14 @@ def centre(node):
 def capture_ui(phase):
     """Top bar and Plume settings. uiautomator unbinds accessibility services while it reads, so this comes after the checks."""
     nodes = ui_nodes()
-    bar = sorted((n for n in nodes if n.get("package") == PKG and n.get("content-desc") in TOP_BAR), key=lambda n: centre(n)[0])
+    wanted = TOP_BAR if ROOT else ANY_ICON
+    bar = sorted((n for n in nodes if n.get("package") == PKG and n.get("content-desc") in wanted), key=lambda n: centre(n)[0])
     names = [n.get("content-desc") for n in bar]
-    check(f"{phase}: barre du haut telle qu'enregistrée", names == TOP_BAR, str(names))
+    if ROOT:
+        check(f"{phase}: barre du haut telle qu'enregistrée", names == TOP_BAR, str(names))
+    else:
+        print(f"{phase}: barre du haut (par défaut) : {names}", flush=True)
+        check(f"{phase}: barre du haut affichée avec les réglages Plume", "Plume settings" in names, str(names))
     shell("input keyevent KEYCODE_DPAD_UP")
     shell("input keyevent KEYCODE_DPAD_UP")
     time.sleep(2)
@@ -321,15 +334,41 @@ def boot_ready():
     adb("wait-for-device", timeout=600)
     if not wait_for(lambda: shell("getprop sys.boot_completed", check=False).strip() == "1", 600, 5):
         raise RuntimeError("the emulator did not finish booting")
-    adb("root")
+    if ROOT:
+        adb("root")
     time.sleep(3)
     adb("wait-for-device", timeout=120)
     adb("logcat", "-G", "16M")
 
 
+def inject_prefs():
+    """Writes home.xml into the old app, as root."""
+    # Preferences are written while nothing of Plume runs (it holds them in memory and would write over them).
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    shell(f"am force-stop {PKG}")
+    time.sleep(3)
+    with open(os.path.join(HERE, "home.xml")) as f:
+        xml = f.read().replace("@NOW@", str(int(time.time() * 1000)))
+    local = os.path.join(OUT, "home-injected.xml")
+    save("home-injected.xml", xml)
+    adb("push", local, "/data/local/tmp/home.xml")
+    owner = shell(f"stat -c %u:%g /data/data/{PKG}").strip()
+    folder = os.path.dirname(PREFS)
+    shell(f"mkdir -p {folder} && rm -f {PREFS} {PREFS}.bak && cp /data/local/tmp/home.xml {PREFS}"
+          f" && chown {owner} {folder} {PREFS} && chmod 771 {folder} && chmod 660 {PREFS} && restorecon -R {folder}")
+    return xml
+
+
 def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     boot_ready()
-    check("adb root disponible", shell("id -u").strip() == "0")
+    if ROOT:
+        check("adb root disponible", shell("id -u").strip() == "0")
+    else:  # the TV image is a user build
+        print("Sans root : les préférences ne sont ni écrites ni lues ici.")
+    if "android.software.leanback" not in shell("pm list features"):
+        shell("wm size 1920x1080")  # the AOSP image: give it a TV's screen
+        shell("wm density 320")
     print("Image :", shell("getprop ro.build.fingerprint").strip(), "API", shell("getprop ro.build.version.sdk").strip())
     print("Accueil d'origine :", home_resolves())
     shell("settings put global device_provisioned 1")
@@ -348,20 +387,10 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     shell(f"pm grant {PKG} android.permission.BLUETOOTH_CONNECT")
     shell(f"appops set {PKG} ACCESS_RESTRICTED_SETTINGS allow")
 
-    # Preferences are written while nothing of Plume runs (it holds them in memory and would write over them).
-    shell("input keyevent KEYCODE_HOME")
-    time.sleep(3)
-    shell(f"am force-stop {PKG}")
-    time.sleep(3)
-    with open(os.path.join(HERE, "home.xml")) as f:
-        xml = f.read().replace("@NOW@", str(int(time.time() * 1000)))
-    local = os.path.join(OUT, "home-injected.xml")
-    save("home-injected.xml", xml)
-    adb("push", local, "/data/local/tmp/home.xml")
-    owner = shell(f"stat -c %u:%g /data/data/{PKG}").strip()
-    folder = os.path.dirname(PREFS)
-    shell(f"mkdir -p {folder} && rm -f {PREFS} {PREFS}.bak && cp /data/local/tmp/home.xml {PREFS}"
-          f" && chown {owner} {folder} {PREFS} && chmod 771 {folder} && chmod 660 {PREFS} && restorecon -R {folder}")
+    if ROOT:
+        xml = inject_prefs()
+    else:
+        shell("input keyevent KEYCODE_BACK")  # the first-run card
     wallpaper = os.path.join(HERE, "..", "..", "screensaver", "andes.jpg")
     shell(f"mkdir -p {os.path.dirname(WALLPAPER)}")
     adb("push", wallpaper, WALLPAPER)
@@ -381,11 +410,13 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     screenshot("ancien-accueil")
     capture_ui("ancien")
     time.sleep(5)
-    before = read_prefs("avant")
-    injected = parse_prefs(xml)
-    injected.pop("upd_time")
-    missing = lost_prefs(injected, before)
-    check("ancien: les préférences injectées sont bien celles qu'il utilise", not missing, "; ".join(missing))
+    before = None
+    if ROOT:
+        before = read_prefs("avant")
+        injected = parse_prefs(xml)
+        injected.pop("upd_time")
+        missing = lost_prefs(injected, before)
+        check("ancien: les préférences injectées sont bien celles qu'il utilise", not missing, "; ".join(missing))
 
     # ----- the update -----
     install_over("nouveau", new_apk, new_code, new_name, first_install)
