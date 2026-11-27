@@ -274,6 +274,41 @@ internal fun inRow(pkg: String, hidden: Set<String>, extra: Boolean = false) = (
 /** A phone app the TV maker put on (no TV entry): All apps shows it only after Show mobile apps, the home row only when added. */
 internal fun isExtraApp(tvEntry: Boolean, systemApp: Boolean) = !tvEntry && systemApp
 
+/**
+ * Once, on the update from this fork's builds on 1.6. [files] loses the language packs: the language follows the TV now.
+ * The old light and dark wallpapers are copied aside, as 1.8 then shares one between the themes. Builds that predate
+ * the fork's own carry-over of its earlier settings get it here. Everything is read through [SharedPreferences.getAll],
+ * so a value that is missing or of another type is skipped.
+ */
+internal fun migrateFork18(prefs: SharedPreferences, files: File) {
+    if (prefs.contains("fork18_migrated")) return
+    val old = prefs.all
+    val edit = prefs.edit().putBoolean("fork18_migrated", true)
+    for (key in listOf("wp_dark", "wp_light")) (old[key] as? String)?.let { edit.putString("${key}_16", it) }
+    fun set(key: String) = (old[key] as? Set<*>)?.filterIsInstance<String>()?.toSet()
+    if (old["fork_migrated2"] != true) {
+        if (old["cards_stack"] == true || old["cards_mode"] == "stack") edit.putString("cards_rows", ShowRows.PER_CHANNEL)
+        else if (old["cards_mode"] == "one") edit.putString("cards_rows", ShowRows.BY_TITLE)
+    }
+    if (old["fork_migrated"] != true) {
+        if ("top_order" in old || "top_hidden" in old) {
+            val all = listOf("wifi", "sources", "apps", "system", "plume", "power")
+            fun renamed(key: String) = if (key == "android") "system" else key
+            val order = (old["top_order"] as? String)?.split(',')?.map(::renamed)?.filter { it in all }?.distinct().orEmpty()
+            val hidden = (set("top_hidden") ?: setOf("power")).map(::renamed).toSet()
+            edit.putString("top_bar", ((order + (all - order.toSet())) - hidden).joinToString(","))
+        }
+        if (old["cards_mode"] == "off") edit.putString("row_show", "never").putBoolean("row_drop", true)
+        // A channel named "Continue Watching" starts on; every other one is on only when flipped.
+        set("ch_on")?.let { on ->
+            edit.putStringSet("ch_flip", set("ch_flip").orEmpty() + on.filter { !it.endsWith("/Continue Watching", ignoreCase = true) })
+        }
+        if (old["cards_src"] == "cw") edit.putString("cards_src", MainActivity.WATCH_NEXT)
+    }
+    edit.apply()
+    files.listFiles()?.forEach { if (it.name.startsWith("lang")) it.delete() }
+}
+
 /** Once: the two settings tiles are new, and start out of the home row, so the row is as it was. */
 internal fun hideSettingsTiles(prefs: SharedPreferences) {
     if (prefs.getBoolean("settings_entries", false)) return
@@ -481,6 +516,7 @@ class MainActivity : Activity() {
         allApps = findViewById(R.id.allApps)
         allAppsGrid = findViewById(R.id.allAppsGrid)
         wifi = findViewById(R.id.wifi)
+        migrateFork18(prefs, filesDir) // before wp_shared and any write of the wallpaper keys
         // A new install starts with the light theme and Frosted glass.
         val info = packageManager.getPackageInfo(packageName, 0)
         if (info.firstInstallTime == info.lastUpdateTime && !prefs.contains("wp_light") && !prefs.contains("wp_dark"))
