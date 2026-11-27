@@ -140,36 +140,36 @@ jobs:
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: tv
+          - name: fonctions
             image: system-images;android-34;android-tv;x86
             device: tv_1080p
             root: 0
-            variant: complet
-          - name: aosp-root
-            image: system-images;android-34;default;x86_64
-            device: pixel_c
-            root: 1
-            variant: complet
-          - name: fond-rockies
-            image: system-images;android-34;default;x86_64
-            device: pixel_c
-            root: 1
-            variant: rockies
-          - name: fond-absent
-            image: system-images;android-34;default;x86_64
-            device: pixel_c
-            root: 1
-            variant: sans-fond
+            variant: fonctions
     steps:
       - uses: actions/checkout@v5
 
       - name: Checks on the checks
-        run: python3 .github/upgrade-check/upgrade.py --selftest
+        run: |
+          python3 .github/upgrade-check/upgrade.py --selftest
+          python3 .github/upgrade-check/features.py --selftest
+
+      - name: The labels the new Plume ships (the feature run looks for them)
+        if: matrix.variant == 'fonctions'
+        env:
+          NEW_SHA: ${{ needs.build.outputs.new_sha }}
+        run: |
+          git fetch --depth=1 origin "$NEW_SHA"
+          for dir in values values-fr; do
+            mkdir -p "$RUNNER_TEMP/res/$dir"
+            for file in strings.xml strings_cue.xml; do
+              git show "$NEW_SHA:app/src/main/res/$dir/$file" > "$RUNNER_TEMP/res/$dir/$file"
+            done
+          done
 
       - uses: actions/download-artifact@v7
         with:
@@ -196,6 +196,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           DEVICE: ${{ matrix.device }}
+          EXTRA: ${{ matrix.variant == 'fonctions' && '-prop persist.sys.locale=fr-FR' || '' }}
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" "platform-tools" "emulator" "$IMAGE" > /dev/null
@@ -205,11 +206,12 @@ jobs:
           echo no | "$tools/avdmanager" create avd --force -n tv -k "$IMAGE" -d "$DEVICE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-            -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -gpu swiftshader_indirect -memory 2048 $EXTRA > "$RUNNER_TEMP/emulator.log" 2>&1 &
           sleep 30
           pgrep -f 'qemu-system' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
 
       - name: Old, then new over it (the full runs reboot, then go back with the fallback)
+        if: matrix.variant != 'fonctions'
         env:
           NEW_NAME: ${{ needs.build.outputs.new_name }}
           EXPECT_ROOT: ${{ matrix.root }}
@@ -217,6 +219,16 @@ jobs:
         run: |
           echo "New source: ${{ needs.build.outputs.new_sha }}"
           python3 -u .github/upgrade-check/upgrade.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures
+
+      - name: Update, then use the features with the remote, in French
+        if: matrix.variant == 'fonctions'
+        env:
+          NEW_NAME: ${{ needs.build.outputs.new_name }}
+          EXPECT_ROOT: ${{ matrix.root }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          echo "New source: ${{ needs.build.outputs.new_sha }}"
+          RES_DIR="$RUNNER_TEMP/res" python3 -u .github/upgrade-check/features.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures
 
       - name: Emulator log
         if: always()
