@@ -29,6 +29,25 @@ class Fork18Test {
         assertTrue(kept.exists())
     }
 
+    @Test fun theForksOldBuiltInPictureBecomesTheBingOne() {
+        val unset = migrated("fork_migrated" to true, "fork_migrated2" to true)
+        assertEquals(Bing.CHOICE, unset["wp_light"])
+        assertEquals(Bing.CHOICE, unset["wp_dark"])
+        val chosen = migrated("wp_light" to "res:Rockies (dusk)", "wp_dark" to "res:Rockies (day)", "fork_migrated2" to true)
+        assertEquals(Bing.CHOICE, chosen["wp_light"])
+        assertEquals(Bing.CHOICE, chosen["wp_dark"])
+        assertEquals("res:Rockies (dusk)", chosen["wp_light_16"])
+        val own = migrated("wp_light" to "plain:Soft white", "wp_dark" to "res:Rockies (dusk)", "fork_migrated2" to true)
+        assertEquals("plain:Soft white", own["wp_light"])
+        assertEquals(Bing.CHOICE, own["wp_dark"])
+    }
+
+    @Test fun anUpdateFoundByTheOldBuildIsForgotten() {
+        val p = migrated("fork_migrated2" to true, "upd_ver" to "1.9", "upd_time" to 5L)
+        assertFalse("upd_ver" in p)
+        assertFalse("upd_time" in p)
+    }
+
     @Test fun runsOnlyOnce() {
         val p = migrated("fork18_migrated" to true, "wp_light" to "bing")
         assertFalse("wp_light_16" in p)

@@ -146,6 +146,13 @@ internal fun newerVersion(a: String, b: String): Boolean {
     return false
 }
 
+/** The version of the latest release, as [tag] reads it from GitHub; "" (newer than nothing) while none is published (404). */
+internal fun latestRelease(tag: () -> String): String? = try {
+    tag().removePrefix("v")
+} catch (e: java.io.FileNotFoundException) {
+    ""
+}
+
 /** "external" covers every attached volume (USB drives too) from Android 10; before that only the main one. */
 internal val PHOTOS: Uri by lazy { // lazy: unit tests load this file without Android
     if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -278,13 +285,20 @@ internal fun isExtraApp(tvEntry: Boolean, systemApp: Boolean) = !tvEntry && syst
  * Once, on the update from this fork's builds on 1.6. [files] loses the language packs: the language follows the TV now.
  * The old light and dark wallpapers are copied aside, as 1.8 then shares one between the themes. Builds that predate
  * the fork's own carry-over of its earlier settings get it here. Everything is read through [SharedPreferences.getAll],
- * so a value that is missing or of another type is skipped.
+ * so a value that is missing or of another type is skipped. On the TVs that ran the fork (never a new install), a theme
+ * still on the old built-in picture, chosen or by default, gets the Bing one, and the update the old build found in the
+ * maintainer's releases is forgotten.
  */
 internal fun migrateFork18(prefs: SharedPreferences, files: File) {
     if (prefs.contains("fork18_migrated")) return
     val old = prefs.all
     val edit = prefs.edit().putBoolean("fork18_migrated", true)
     for (key in listOf("wp_dark", "wp_light")) (old[key] as? String)?.let { edit.putString("${key}_16", it) }
+    if ("fork_migrated2" in old) {
+        for (key in listOf("wp_dark", "wp_light"))
+            if (old[key] in listOf(null, "res:Rockies (day)", "res:Rockies (dusk)")) edit.putString(key, Bing.CHOICE)
+        edit.remove("upd_ver").remove("upd_time")
+    }
     fun set(key: String) = (old[key] as? Set<*>)?.filterIsInstance<String>()?.toSet()
     if (old["fork_migrated2"] != true) {
         if (old["cards_stack"] == true || old["cards_mode"] == "stack") edit.putString("cards_rows", ShowRows.PER_CHANNEL)
@@ -6952,7 +6966,7 @@ class MainActivity : Activity() {
         if (force) renderSettings(R.string.updates)
         io.execute {
             val latest = try {
-                getJson("https://api.github.com/repos/$REPO/releases/latest").getString("tag_name").removePrefix("v")
+                latestRelease { getJson("https://api.github.com/repos/$UPDATE_REPO/releases/latest").getString("tag_name") }
             } catch (e: Exception) {
                 android.util.Log.w("Plume", "update check failed ($e)")
                 null
@@ -7114,7 +7128,7 @@ class MainActivity : Activity() {
             val ok = try {
                 apk.delete()
                 // Copied by hand, not copyTo, so Cue can show how far the download is.
-                val conn = URL("https://github.com/$REPO/releases/download/v$ver/Plume.apk").openConnection() as HttpURLConnection
+                val conn = URL("https://github.com/$UPDATE_REPO/releases/download/v$ver/Plume.apk").openConnection() as HttpURLConnection
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
                 val total = conn.contentLengthLong
@@ -8397,7 +8411,8 @@ class MainActivity : Activity() {
             60 to R.string.every_60, 1440 to R.string.every_1440, 10080 to R.string.wall_every_week, 43200 to R.string.wall_every_30_days,
         )
         const val CHOSEN = "✓"
-        const val REPO = "aradhyas8/Plume_Launcher"
+        const val REPO = "aradhyas8/Plume_Launcher" // the wallpaper collection
+        const val UPDATE_REPO = "cerede2000/Plume_Launcher" // app updates: only this fork's APKs carry our signature
         const val UPDATE_STATUS = "dev.plume.UPDATE_STATUS"
         const val WRITE_EPG ="com.android.providers.tv.permission.WRITE_EPG_DATA"
         const val TV_SETTINGS = "com.android.tv.settings"

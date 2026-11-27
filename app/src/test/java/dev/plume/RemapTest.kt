@@ -35,7 +35,7 @@ class RemapTest {
             override fun putInt(key: String?, value: Int) = throw UnsupportedOperationException()
             override fun putLong(key: String?, value: Long) = throw UnsupportedOperationException()
             override fun putFloat(key: String?, value: Float) = throw UnsupportedOperationException()
-            override fun remove(key: String?) = throw UnsupportedOperationException()
+            override fun remove(key: String?): SharedPreferences.Editor = also { values.remove(key) }
             override fun clear() = throw UnsupportedOperationException()
         }
         override fun getStringSet(key: String?, defValues: MutableSet<String>?) = throw UnsupportedOperationException()

@@ -1,5 +1,6 @@
 package dev.plume
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,5 +14,12 @@ class VersionTest {
         assertFalse(newerVersion("1.2", "1.2"))
         assertFalse(newerVersion("1.2", "1.2.0"))
         assertFalse(newerVersion("1.1", "1.2"))
+    }
+
+    @Test fun noPublishedReleaseIsNoUpdate() {
+        assertEquals("1.9", latestRelease { "v1.9" })
+        val none = latestRelease { throw java.io.FileNotFoundException() }
+        assertEquals("", none)
+        assertFalse(newerVersion(none!!, "1.8"))
     }
 }
