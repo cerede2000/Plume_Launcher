@@ -211,6 +211,9 @@ def selftest():
            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
     assert pixels(png, (0, 0, 4, 5)) == [p for row in want for p in row]
     assert badge_pixels(png, (0, 0, 4, 5)) == 1 and dominant_share(png, (0, 0, 4, 5)) == 0.95
+    keys = [json.loads(line) for line in uinput_home().splitlines()]
+    assert [k["command"] for k in keys] == ["register", "delay", "inject", "delay", "inject", "delay"]
+    assert keys[2]["events"] == [1, 172, 1, 0, 0, 0] and keys[4]["events"] == [1, 172, 0, 0, 0, 0]
     with open(os.path.join(HERE, "home.xml")) as f:
         injected = parse_prefs(f.read().replace("@NOW@", "1"))
     assert injected["keymap"][1].split("\n")[1].split("\t") == ["k184", "open:settings", ""]
@@ -293,8 +296,8 @@ def check_home(phase):
 
 def uinput_home():
     """The commands of a virtual keyboard (evdev 172, KEY_HOMEPAGE: Home in Generic.kl) that presses Home once."""
-    def command(name, **more):
-        return json.dumps({"id": 1, "command": name, **more})
+    def command(verb, **more):
+        return json.dumps({"id": 1, "command": verb, **more})
     return "\n".join([
         command("register", name="Upgrade check keyboard", vid=6353, pid=11330, bus="usb",
                 configuration=[{"type": 100, "data": [1]}, {"type": 101, "data": [172]}]),
