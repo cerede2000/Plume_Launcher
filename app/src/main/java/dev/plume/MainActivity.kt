@@ -117,7 +117,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Date
-import java.util.concurrent.Executors
 import org.json.JSONObject
 
 /** Light/dark from the launcher's theme setting; shared with the Gallery screensaver. Wallpaper: dark on a dark picture. */
@@ -162,19 +161,19 @@ internal fun folderPhotos(cr: ContentResolver, choice: String): List<Long> =
 internal fun pickFolderPhoto(
     ids: List<Long>,
     currentSaved: Long?,
-    deck: ArrayDeque<Long>,
+    deck: java.util.ArrayDeque<Long>, // Java's, not Kotlin's, which is 4 KB of code
     previous: Long? = null,
     shuffle: (List<Long>) -> List<Long> = { it.shuffled() }
 ): Long? {
     if (ids.isEmpty()) return null
     val all = ids.toHashSet()
     if (currentSaved != null && currentSaved in all) return currentSaved
-    deck.removeAll { it !in all }
+    deck.removeIf { it !in all }
     if (deck.isEmpty()) {
         deck.addAll(shuffle(ids))
-        if (deck.size > 1 && deck.first() == previous) deck.addLast(deck.removeFirst())
+        if (deck.size > 1 && deck.peekFirst() == previous) deck.addLast(deck.removeFirst())
     }
-    return deck.removeFirstOrNull()
+    return deck.pollFirst()
 }
 
 /** Whether the Google TV launcher package is active (not debloated or disabled). */
@@ -338,13 +337,20 @@ class MainActivity : Activity() {
 
     internal val isl by lazy { CueView(this) }
     internal val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = idlePool(1)
     /** Small wallpaper pictures for the settings grids, by choice and size; 8 MB holds every built-in twice over. */
     private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     // Posters get their own threads: one slow image server must not hold up the rest (or the row data).
-    internal val posterIo = Executors.newFixedThreadPool(3)
+    internal val posterIo = idlePool(3)
+    /** [n] threads that end after a few idle seconds, so a home screen at rest keeps none (and their stacks). */
+    private fun idlePool(n: Int) = java.util.concurrent.ThreadPoolExecutor(n, n, 3, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue()).apply {
+            allowCoreThreadTimeOut(true)
+            // A post that runs after onDestroy (a theme change recreates the screen) must not crash on the pools that were shut down.
+            setRejectedExecutionHandler(java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
+        }
     private val loading = java.util.Collections.synchronizedSet(HashSet<String>())
     internal val ui = Handler(Looper.getMainLooper())
     /** Recent apps' full-size Continue Watching art, apart so it never pushes the row's posters out. */
@@ -2718,7 +2724,7 @@ class MainActivity : Activity() {
     // ---------- folder wallpapers ----------
 
     private var afterPhotoAccess: (() -> Unit)? = null // what asked, while Android's permission prompt is up
-    private val deck = ArrayDeque<Long>() // photos not shown yet this round; io thread only
+    private val deck = java.util.ArrayDeque<Long>() // photos not shown yet this round; io thread only
 
     private fun photoKey(forDark: Boolean = dark) = "wp_photo_light"
     private fun photoAtKey(forDark: Boolean = dark) = "wp_photo_at_light"
@@ -5126,7 +5132,8 @@ class MainActivity : Activity() {
         val side = maxOf(r - l, b - t) + 1
         val x = ((l + r + 1 - side) / 2).coerceIn(0, size - side)
         val y = ((t + b + 1 - side) / 2).coerceIn(0, size - side)
-        return Bitmap.createBitmap(bmp, x, y, side, side)
+        // Only the alpha is kept (the mark is tinted when it is drawn): a quarter of the memory of a full-colour bitmap.
+        return Bitmap.createBitmap(bmp, x, y, side, side).extractAlpha().also { bmp.recycle() }
     }
 
     /** glyph() walks every pixel, too slow to redo on each row rebuild; kept per app until the app changes. */
