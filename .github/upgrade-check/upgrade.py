@@ -6,6 +6,8 @@ Usage: upgrade.py OLD.apk NEW.apk REPLI.apk NEW_VERSION_CODE NEW_VERSION_NAME OU
 
 With EXPECT_ROOT=1 (a userdebug image) the old app's settings are written, read back and compared. Google's Android TV
 images are all "user" builds, where adb root is refused: there (EXPECT_ROOT=0) everything but the settings is checked.
+Their launcher also keeps the HOME role whatever set-home-activity says (its intent filter has the higher priority), as
+Google TV does: there Plume is home through its accessibility service, which the hardware Home key below goes through.
 
 Every check is recorded; any failed one makes the exit code 1.
 """
@@ -192,15 +194,28 @@ def home_resolves():
 
 def check_home(phase):
     resolved = home_resolves()
-    check(f"{phase}: Accueil résolu vers Plume", resolved == ACTIVITY, resolved)
+    if ROOT:
+        check(f"{phase}: Accueil résolu vers Plume", resolved == ACTIVITY, resolved)
+    else:
+        print(f"{phase}: rôle HOME tenu par {resolved}", flush=True)
+
+
+def press_home():
+    """The Home key from the emulator's own keyboard, so that it passes the accessibility key filter as a remote's does
+    (`input keyevent` injects past it). Which evdev code the image maps to Home depends on its key layout."""
+    for code in ("KEY_HOMEPAGE", "KEY_HOME"):
+        adb("emu", "event", "send", f"EV_KEY:{code}:1", "EV_SYN:0:0", f"EV_KEY:{code}:0", "EV_SYN:0:0")
+        if wait_for(lambda: resumed_activity().startswith(PKG + "/"), 15):
+            print(f"touche Accueil matérielle : {code}", flush=True)
+            return True
+    return False
 
 
 def check_home_key(phase):
-    """From another app, the Home key must land on Plume."""
+    """From another app, the hardware Home key must land on Plume."""
     shell("am start -W -a android.settings.SETTINGS")
     away = wait_for(lambda: resumed_activity() if not resumed_activity().startswith(PKG + "/") else "", 30)
-    shell("input keyevent KEYCODE_HOME")
-    landed = wait_for(lambda: resumed_activity().startswith(PKG + "/"), 30)
+    landed = press_home()
     check(f"{phase}: la touche Accueil ramène à Plume", away and landed, f"depuis {away}, arrivé sur {resumed_activity()}")
 
 
@@ -271,7 +286,9 @@ def capture_ui(phase):
     """Top bar and Plume settings. uiautomator unbinds accessibility services while it reads, so this comes after the checks."""
     nodes = ui_nodes()
     wanted = TOP_BAR if ROOT else ANY_ICON
-    bar = sorted((n for n in nodes if n.get("package") == PKG and n.get("content-desc") in wanted), key=lambda n: centre(n)[0])
+    icons = [n for n in nodes if n.get("package") == PKG and n.get("content-desc") in wanted]
+    rows = [centre(n)[1] for n in icons if n.get("content-desc") == "Plume settings"]
+    bar = sorted((n for n in icons if rows and abs(centre(n)[1] - rows[0]) < 40), key=lambda n: centre(n)[0])
     names = [n.get("content-desc") for n in bar]
     if ROOT:
         check(f"{phase}: barre du haut telle qu'enregistrée", names == TOP_BAR, str(names))
@@ -294,7 +311,6 @@ def capture_ui(phase):
     check(f"{phase}: les réglages Plume s'ouvrent", opened)
     shell("input keyevent KEYCODE_BACK")
     time.sleep(2)
-    shell("input keyevent KEYCODE_HOME")
     check(f"{phase}: service relié après la lecture d'écran", wait_for(service_bound, 60))
 
 
@@ -371,6 +387,7 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
         shell("wm density 320")
     print("Image :", shell("getprop ro.build.fingerprint").strip(), "API", shell("getprop ro.build.version.sdk").strip())
     print("Accueil d'origine :", home_resolves())
+    print(shell("getevent -pl", check=False))  # which keyboards the Home key can come from
     shell("settings put global device_provisioned 1")
     shell("settings put secure user_setup_complete 1")
     shell("settings put secure tv_user_setup_complete 1")
@@ -383,14 +400,19 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     check("ancien: versionCode 8", code == 8, f"{code} ({name})")
     adb("logcat", "-c")
     launch()
-    shell(f"pm grant {PKG} android.permission.READ_TV_LISTINGS")
-    shell(f"pm grant {PKG} android.permission.BLUETOOTH_CONNECT")
+    known = shell("pm list permissions")
+    runtime = []
+    for permission in ("READ_TV_LISTINGS", "BLUETOOTH_CONNECT"):
+        if f"permission:android.permission.{permission}\n" in known:
+            shell(f"pm grant {PKG} android.permission.{permission}")
+            runtime.append(permission)
+        else:
+            print(f"permission absente de cette image : {permission}", flush=True)
     shell(f"appops set {PKG} ACCESS_RESTRICTED_SETTINGS allow")
 
     if ROOT:
         xml = inject_prefs()
-    else:
-        shell("input keyevent KEYCODE_BACK")  # the first-run card
+    shell("input keyevent KEYCODE_BACK")  # a permission box or the first-run card still on screen
     wallpaper = os.path.join(HERE, "..", "..", "screensaver", "andes.jpg")
     shell(f"mkdir -p {os.path.dirname(WALLPAPER)}")
     adb("push", wallpaper, WALLPAPER)
@@ -433,6 +455,8 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     boot_ready()
     shell("input keyevent KEYCODE_WAKEUP")
     front = wait_for(lambda: resumed_activity().startswith(PKG + "/"), 120, 5)
+    time.sleep(10)  # and it stays there
+    front = front and resumed_activity().startswith(PKG + "/")
     check("redémarrage: Plume est l'écran d'arrivée sans être lancée à la main", front, resumed_activity())
     time.sleep(30)
     check_home("redémarrage")
@@ -450,7 +474,7 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
     check_home("repli")
     check_service("repli")
     granted = package_info()[3]
-    for permission in ("WRITE_SECURE_SETTINGS", "READ_TV_LISTINGS", "BLUETOOTH_CONNECT"):
+    for permission in ("WRITE_SECURE_SETTINGS", *runtime):
         check(f"repli: permission {permission} toujours accordée", f"android.permission.{permission}: granted=true" in granted)
     check_prefs("repli", before, version_name=new_name, theme_wallpaper=True)
     check_wallpaper_file("repli", digest)
