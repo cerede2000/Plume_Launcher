@@ -713,7 +713,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         if (code == BLUETOOTH_REQUEST) { // the permission to read the remote's battery
-            if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) refreshRemoteBattery(force = true) else updateBatteryIcon()
+            if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) refreshRemoteBattery(force = true)
+            else { // asked only from the icon; refused for good, Android answers at once with no prompt
+                updateBatteryIcon()
+                toast(getString(R.string.remote_permission), long = true)
+            }
             return
         }
         if (code != MEDIA_REQUEST) return refreshWatchNext()

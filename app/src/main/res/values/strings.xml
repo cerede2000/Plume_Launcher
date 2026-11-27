@@ -445,6 +445,7 @@
     <string name="remote_battery_value">Remote battery: %1$s</string>
     <string name="remote_reading">Reading the remote…</string>
     <string name="remote_not_found">No Bluetooth remote answered</string>
+    <string name="remote_permission">Plume needs the Nearby devices permission to read the remote\'s battery</string>
     <string name="remote_low_alert">Low battery alert</string>
     <string name="remote_low_value">%1$d%%</string>
     <string name="remote_low_off">off</string>

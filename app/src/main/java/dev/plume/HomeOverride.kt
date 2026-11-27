@@ -58,10 +58,10 @@ class HomeOverride : AccessibilityService() {
      * repeats. Smooth volume turns key filtering off unless window previews or remote keys need it.
      * Home is then caught by the window watcher below, which shows the TV's own home for about a second.
      * Fire OS never passes remote keys to us, so there filtering is always off. While Cue's pill shows over an app,
-     * filtering is on, so Up can open it.
+     * filtering is on, so Up can open it. While the Memory cover is up it is always on, so no key goes through it.
      */
     fun applyKeyFilter() {
-        val filter = !fireTv(this) && (!getSharedPreferences("home", MODE_PRIVATE).getBoolean("smooth_volume", false) ||
+        val filter = stopping || !fireTv(this) && (!getSharedPreferences("home", MODE_PRIVATE).getBoolean("smooth_volume", false) ||
             (Build.VERSION.SDK_INT >= 30 && previewsEnabled()) || Remap.all(this).isNotEmpty() || Remap.learn != null ||
             CueOverlay.peeking)
         val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
@@ -86,8 +86,10 @@ class HomeOverride : AccessibilityService() {
 
     override fun onKeyEvent(e: KeyEvent): Boolean {
         if (packageManager.getApplicationInfo(packageName, 0).flags and ApplicationInfo.FLAG_SUSPENDED != 0) return false
-        if (stopping) { // the cover is up: no key reaches Settings behind it; Back cancels
-            if (e.keyCode == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP) cancelled = true
+        if (stopping) { // the cover is up: no key reaches Settings behind it; Back or Home cancels, twice leaves at once
+            if ((e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_HOME) && e.action == KeyEvent.ACTION_UP) {
+                if (cancelled) giveUp.run() else cancelled = true
+            }
             return true
         }
         if (CueOverlay.key(e)) return true // Up while Cue's pill shows over an app opens it
@@ -261,6 +263,11 @@ class HomeOverride : AccessibilityService() {
 
     private var stopping = false
     private var cancelled = false
+    private val stopHandler = Handler(Looper.getMainLooper()) // its own, so the cover takes the whole run with it
+    private val giveUp = Runnable { // the run is stuck, or the user won't wait
+        goHome()
+        hideCover()
+    }
     private var cover: View? = null
     private var coverTitle: TextView? = null
     private var coverLine: TextView? = null
@@ -317,32 +324,47 @@ class HomeOverride : AccessibilityService() {
     }
 
     private fun hideCover() {
-        cover?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        stopHandler.removeCallbacksAndMessages(null)
+        try {
+            cover?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        } catch (_: IllegalArgumentException) {
+            // already gone with the service's windows
+        }
         cover = null
         stopping = false
+        if (running === this) applyKeyFilter()
     }
 
-    /** Ends each of [pkgs], showing the progress; at the end, how many Mb that freed. Back on the remote cancels. */
+    /** No step of a run takes this long: past it the cover goes. */
+    private fun watchStop() {
+        stopHandler.removeCallbacks(giveUp)
+        stopHandler.postDelayed(giveUp, STOP_STEP_MAX_MS)
+    }
+
+    /** Ends each of [pkgs], showing the progress; at the end, how many Mb that freed. Back or Home on the remote cancels. */
     fun stopApps(pkgs: List<String>) {
         if (stopping || pkgs.isEmpty()) return
-        stopping = true
         cancelled = false
         val before = freeKb()
         var ended = 0
         showCover()
+        stopping = true
+        applyKeyFilter()
         coverBar?.max = pkgs.size
         fun finish() {
+            watchStop()
             goHome()
             coverLine?.text = ""
-            handler.postDelayed({ // what an ended app gives back shows a moment later
+            stopHandler.postDelayed({ // what an ended app gives back shows a moment later
                 val freed = ((freeKb() - before) / 1024).coerceAtLeast(0)
                 coverTitle?.text = if (ended == 0) getString(R.string.freed_none) else getString(R.string.freed_result, ended, freed)
                 coverBar?.progress = pkgs.size
-                handler.postDelayed({ hideCover() }, 3000)
+                stopHandler.postDelayed({ hideCover() }, 3000)
             }, 2500)
         }
         fun step(i: Int) {
             if (cancelled || i >= pkgs.size) return finish()
+            watchStop()
             coverLine?.text = "${i + 1} / ${pkgs.size} · ${label(pkgs[i])}"
             coverBar?.progress = i
             endOne(pkgs[i]) { ok ->
@@ -374,7 +396,7 @@ class HomeOverride : AccessibilityService() {
         }
         poll(34, 150, { tap(settings, stop) }) { clicked ->
             if (clicked != true) return@poll done(false)
-            poll(20, 150, { tap(settings, ok) }) { confirmed -> handler.postDelayed({ done(confirmed == true) }, 700) }
+            poll(20, 150, { tap(settings, ok) }) { confirmed -> stopHandler.postDelayed({ done(confirmed == true) }, 700) }
         }
     }
 
@@ -384,7 +406,7 @@ class HomeOverride : AccessibilityService() {
         val r = attempt()
         if (r != null) return then(r)
         if (tries <= 1) return then(null)
-        handler.postDelayed({ poll(tries - 1, gap, attempt, then) }, gap)
+        stopHandler.postDelayed({ poll(tries - 1, gap, attempt, then) }, gap)
     }
 
     /** Taps the control whose text is exactly one of [texts] in the window of [pkg]: true tapped, false disabled, null not there. */
@@ -405,6 +427,7 @@ class HomeOverride : AccessibilityService() {
         var running: HomeOverride? = null
             private set
         private const val LONG_PRESS_MS = 500L
+        private const val STOP_STEP_MAX_MS = 20_000L // one app takes under 10 s when every wait runs out
         const val RECENT_PREVIEWS = "recent_window_previews"
 
         /** Fire OS keeps Amazon's home and ignores the home role; Plume can only cover it (see [HomeWatch]). */

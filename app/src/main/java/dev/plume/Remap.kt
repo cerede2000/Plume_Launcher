@@ -192,7 +192,12 @@ object Remap {
                 }
                 "stop" -> Stop.all(s)
                 "show" -> store(s).getString("wp_show_intent", null)?.let {
-                    s.startActivity(Intent.parseUri(it, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    try {
+                        s.startActivity(Intent.parseUri(it, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) { // the show's link no longer opens: its app, like the Play icon
+                        store(s).getString("wp_show_pkg", null)?.let { pkg -> s.packageManager.getLeanbackLaunchIntentForPackage(pkg) }
+                            ?.let { app -> s.startActivity(app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
                 }
             }
         } catch (e: Exception) {
