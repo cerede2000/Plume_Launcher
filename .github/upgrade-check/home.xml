@@ -1,0 +1,73 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- Realistic settings written into the old Plume before the update. Keys and values as the old code (704a52c) reads them;
+     mostly non-default, so a value silently reset to its default shows. @NOW@ is replaced by the current time in ms. -->
+<map>
+    <boolean name="fork_migrated" value="true" />
+    <boolean name="fork_migrated2" value="true" />
+    <boolean name="settings_entries" value="true" />
+    <boolean name="setup_shown" value="true" />
+    <boolean name="inputs_moved" value="true" />
+    <boolean name="tip_move" value="true" />
+    <boolean name="lang_chosen" value="true" />
+    <string name="seen_notes">1.6</string>
+    <long name="upd_time" value="@NOW@" />
+
+    <!-- Light/dark and wallpaper -->
+    <string name="theme">dark</string>
+    <string name="wp_dark">file:andes.jpg</string>
+    <string name="wp_light">plain:Soft white</string>
+    <string name="wp_dim">20</string>
+    <int name="wp_every" value="60" />
+    <set name="wp_flip">
+        <string>com.netflix.ninja</string>
+    </set>
+    <boolean name="glass" value="false" />
+
+    <!-- Top bar, with Play and the remote battery -->
+    <string name="top_bar">wifi,apps,play,battery,system,plume</string>
+    <int name="rb_low" value="15" />
+
+    <!-- Hidden apps and order -->
+    <set name="row_hidden">
+        <string>settings:android</string>
+        <string>com.example.masquee</string>
+    </set>
+    <string name="order">settings:plume,com.netflix.ninja,com.google.android.youtube.tv,settings:android</string>
+    <string name="sort">manual</string>
+    <int name="n_com.netflix.ninja" value="42" />
+    <long name="t_com.netflix.ninja" value="1790000000000" />
+
+    <!-- Remote keys: key, short press, long press -->
+    <string name="keymap">k183&#9;media:playpause&#9;stop&#10;k184&#9;open:settings&#9;&#10;k185&#9;app:com.netflix.ninja&#9;show</string>
+    <boolean name="smooth_volume" value="false" />
+
+    <!-- Memory (only packages that are not installed, so nothing gets force-stopped during the test) -->
+    <set name="stop_on">
+        <string>com.netflix.ninja</string>
+        <string>com.amazon.amazonvideo.livingroom</string>
+    </set>
+    <boolean name="stop_homes" value="false" />
+
+    <!-- Rows -->
+    <string name="cards_rows">title</string>
+    <string name="cards_src">watchnext</string>
+    <string name="row_show">down</string>
+    <boolean name="row_drop" value="true" />
+    <string name="row_align">center</string>
+    <string name="row_name">Reprendre</string>
+    <string name="names">always</string>
+    <string name="icon_style">bannermono</string>
+    <boolean name="app_anim" value="false" />
+    <boolean name="cw_colour" value="true" />
+    <set name="cw_off">
+        <string>com.example.sans.cartes</string>
+    </set>
+    <set name="ch_flip">
+        <string>com.netflix.ninja/Top 10</string>
+    </set>
+    <set name="hidden_watch">
+        <string>com.netflix.ninja:Une serie masquee</string>
+    </set>
+    <string name="weather">off</string>
+    <string name="wx_unit">c</string>
+</map>

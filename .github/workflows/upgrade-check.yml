@@ -1,0 +1,209 @@
+# Fork only: proves on a TV emulator that the new Plume installs over the old one without losing anything, and that
+# the fallback APK (old code, higher versionCode) installs over the new one. The new ref is in
+# .github/upgrade-check/ref-new.txt (a commit or a branch of the fork): change it and push to run again.
+name: Upgrade check
+
+on:
+  push:
+    branches: [feat/ci-check-upgrade]
+  workflow_dispatch:
+    inputs:
+      ref_new:
+        description: Commit or branch of the new Plume (empty uses .github/upgrade-check/ref-new.txt)
+        required: false
+
+concurrency:
+  group: upgrade-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REF_OLD: 704a52c        # what the TV runs: origin/integration, versionCode 8
+  NEW_VERSION_CODE: 11
+  REPLI_VERSION_CODE: 12
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      new_name: ${{ steps.refs.outputs.new_name }}
+      new_sha: ${{ steps.refs.outputs.new_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Check out the three sources
+        id: refs
+        env:
+          REF_INPUT: ${{ inputs.ref_new }}
+        run: |
+          set -euo pipefail
+          ref=${REF_INPUT:-$(tr -d '[:space:]' < .github/upgrade-check/ref-new.txt)}
+          new_sha=$(git rev-parse --verify --quiet "origin/${ref}^{commit}" || git rev-parse --verify "${ref}^{commit}")
+          git worktree add --detach "$RUNNER_TEMP/old" "$REF_OLD"
+          git worktree add --detach "$RUNNER_TEMP/new" "$new_sha"
+          git worktree add --detach "$RUNNER_TEMP/repli" "$REF_OLD"
+          grep -qE '^ +versionCode = 8$' "$RUNNER_TEMP/old/app/build.gradle.kts"
+          grep -qE "^ +versionCode = ${NEW_VERSION_CODE}\$" "$RUNNER_TEMP/new/app/build.gradle.kts"
+          # The fallback: the old code as it is, only its versionCode raised above the new one. versionName stays "1.6",
+          # as the build wants a CHANGELOG.md section of the same name.
+          sed -i -E "s/^( +versionCode = )8\$/\1${REPLI_VERSION_CODE}/" "$RUNNER_TEMP/repli/app/build.gradle.kts"
+          grep -qE "^ +versionCode = ${REPLI_VERSION_CODE}\$" "$RUNNER_TEMP/repli/app/build.gradle.kts"
+          git -C "$RUNNER_TEMP/repli" diff --stat
+          new_name=$(grep -oP 'versionName = "\K[^"]+' "$RUNNER_TEMP/new/app/build.gradle.kts")
+          echo "new_name=$new_name" >> "$GITHUB_OUTPUT"
+          echo "new_sha=$new_sha" >> "$GITHUB_OUTPUT"
+          echo "New: $new_name at $new_sha (from '$ref')"
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.PLUME_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.PLUME_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::The Plume release signing secrets are missing"
+            exit 1
+          fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/plume.p12"
+          for dir in old new repli; do
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=plume\nkeyPassword=%s\n' "$RUNNER_TEMP/plume.p12" "$KS_PASS" "$KS_PASS" > "$RUNNER_TEMP/$dir/keystore.properties"
+          done
+
+      - name: Three release APKs
+        run: |
+          set -euo pipefail
+          for dir in old new repli; do
+            (cd "$RUNNER_TEMP/$dir" && ./gradlew --no-daemon :app:assembleRelease)
+          done
+
+      - name: Verify signer and versionCode, name the APKs
+        env:
+          EXPECTED_CERT_SHA256: 6bf20c5a152042928b98f754d05f0d8d121df6c201b4879ac912166ea8f1aa58
+          NEW_NAME: ${{ steps.refs.outputs.new_name }}
+          NEW_SHA: ${{ steps.refs.outputs.new_sha }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          mkdir -p apk-old apk-new apk-repli
+          take() { # source dir, destination file, expected versionCode
+            local apk="$RUNNER_TEMP/$1/app/build/outputs/apk/release/app-release.apk"
+            local cert badging
+            cert="$("$BUILD_TOOLS/apksigner" verify --print-certs "$apk" 2>&1 | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1)"
+            if [ "$cert" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::Unexpected APK signing certificate for $1: $cert"
+              exit 1
+            fi
+            badging="$("$BUILD_TOOLS/aapt2" dump badging "$apk")"
+            grep -q "^package: name='dev.plume' versionCode='$3' " <<< "$badging" || { echo "::error::$1: wrong package or versionCode: ${badging%%$'\n'*}"; exit 1; }
+            cp "$apk" "$2"
+            echo "$2: signer $cert, versionCode $3, $(stat -c %s "$2") bytes, sha256 $(sha256sum "$2" | cut -d' ' -f1)"
+          }
+          take old "apk-old/plume-ancien-1.6-vc8-${REF_OLD}.apk" 8
+          take new "apk-new/plume-${NEW_NAME}-vc${NEW_VERSION_CODE}-${NEW_SHA::7}.apk" "$NEW_VERSION_CODE"
+          take repli "apk-repli/plume-repli-1.6-vc${REPLI_VERSION_CODE}-${REF_OLD}.apk" "$REPLI_VERSION_CODE"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/plume.p12" "$RUNNER_TEMP"/{old,new,repli}/keystore.properties
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plume-ancien-vc8
+          path: apk-old/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plume-nouveau-vc11
+          path: apk-new/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plume-repli-vc12
+          path: apk-repli/*.apk
+          if-no-files-found: error
+
+  # No secret reaches this job.
+  upgrade:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Checks on the checks
+        run: python3 .github/upgrade-check/upgrade.py --selftest
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: plume-ancien-vc8
+          path: apk/old
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: plume-nouveau-vc11
+          path: apk/new
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: plume-repli-vc12
+          path: apk/repli
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start an Android TV emulator
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-[0-9]+[^ |]*;(android-tv|google-tv);x86(_64)?' | sort -u > "$RUNNER_TEMP/images.txt"
+          cat "$RUNNER_TEMP/images.txt"
+          # android-tv images have no Play Store, so adb root works.
+          image=""
+          for candidate in "system-images;android-34;android-tv;x86" "system-images;android-34;android-tv;x86_64" \
+                           "system-images;android-33;android-tv;x86_64" "system-images;android-33;android-tv;x86"; do
+            if grep -qxF "$candidate" "$RUNNER_TEMP/images.txt"; then image="$candidate"; break; fi
+          done
+          if [ -z "$image" ]; then echo "::error::No Android TV system image found"; exit 1; fi
+          echo "Using $image"
+          yes | "$tools/sdkmanager" "platform-tools" "emulator" "$image" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd --force -n tv -k "$image" -d tv_1080p
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 30
+          pgrep -f 'qemu-system' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+
+      - name: Old, then new over it, reboot, then the fallback
+        env:
+          NEW_NAME: ${{ needs.build.outputs.new_name }}
+        run: |
+          echo "New source: ${{ needs.build.outputs.new_sha }}"
+          python3 -u .github/upgrade-check/upgrade.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures
+
+      - name: Emulator log
+        if: always()
+        run: |
+          mkdir -p captures
+          cp "$RUNNER_TEMP/emulator.log" captures/emulator.log
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: upgrade-captures
+          path: captures/
+          if-no-files-found: error
