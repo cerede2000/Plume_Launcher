@@ -62,7 +62,7 @@ def lost_prefs(before, after, version_name=None, theme_wallpaper=False):
     """What of [before] is missing or changed in [after], beyond the migrations the new version is known to do.
 
     seen_notes may become [version_name]. With [theme_wallpaper], Plume 1.8's single wallpaper is allowed: the dark
-    theme's choice (the theme in use) is copied over the light one.
+    theme's choice (the theme in use) is copied over the light one, if the old light choice was copied to wp_light_16.
     """
     lost = []
     for key, old in sorted(before.items()):
@@ -73,7 +73,8 @@ def lost_prefs(before, after, version_name=None, theme_wallpaper=False):
             continue
         if key == "seen_notes" and version_name and new == ("string", version_name):
             continue
-        if key == "wp_light" and theme_wallpaper and new is not None and new == before.get("wp_dark"):
+        if (key == "wp_light" and theme_wallpaper and new is not None and new == before.get("wp_dark")
+                and after.get("wp_light_16") == old):
             continue
         lost.append(f"{key}: {old} -> {new}")
     return lost
@@ -115,7 +116,10 @@ def selftest():
     assert lost_prefs(a, {**a, "rb_low": ("int", "20")}) != []
     assert lost_prefs(a, {**a, "stop_on": ("set", ("a",))}) != []
     moved = {**a, "wp_light": ("string", "file:y")}
-    assert lost_prefs(a, moved) != [] and lost_prefs(a, moved, theme_wallpaper=True) == []
+    assert lost_prefs(a, moved) != [] and lost_prefs(a, moved, theme_wallpaper=True) != []
+    kept = {**moved, "wp_light_16": a["wp_light"]}
+    assert lost_prefs(a, kept) != [] and lost_prefs(a, kept, theme_wallpaper=True) == []
+    assert keyboard('add device 13: /dev/input/event1\n  name:     "AT Translated Set 2 keyboard"\n') == "/dev/input/event1"
     assert lost_prefs(a, {**a, "wp_light": ("string", "other")}, theme_wallpaper=True) != []
     crash = "E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: dev.plume, PID: 1\nE AndroidRuntime: boom"
     assert plume_crashes(crash)
@@ -200,14 +204,23 @@ def check_home(phase):
         print(f"{phase}: rôle HOME tenu par {resolved}", flush=True)
 
 
+def keyboard(getevent):
+    """The device node of the emulator's keyboard in `getevent -pl`."""
+    found = re.search(r'add device \d+: (\S+)\s+name:\s+"AT Translated Set 2 keyboard"', getevent)
+    return found.group(1) if found else None
+
+
 def press_home():
-    """The Home key from the emulator's own keyboard, so that it passes the accessibility key filter as a remote's does
-    (`input keyevent` injects past it). Which evdev code the image maps to Home depends on its key layout."""
-    for code in ("KEY_HOMEPAGE", "KEY_HOME"):
-        adb("emu", "event", "send", f"EV_KEY:{code}:1", "EV_SYN:0:0", f"EV_KEY:{code}:0", "EV_SYN:0:0")
+    """The Home key as events of the emulator's keyboard, so that it passes the accessibility key filter as a remote's
+    does (`input keyevent` injects past it). Which evdev code the image maps to Home depends on its key layout."""
+    device = keyboard(shell("getevent -pl"))
+    for code in (172, 102):  # KEY_HOMEPAGE, KEY_HOME
+        out = shell(f"sendevent {device} 1 {code} 1 && sendevent {device} 0 0 0 && "
+                    f"sendevent {device} 1 {code} 0 && sendevent {device} 0 0 0 2>&1", check=False)
         if wait_for(lambda: resumed_activity().startswith(PKG + "/"), 15):
-            print(f"touche Accueil matérielle : {code}", flush=True)
+            print(f"touche Accueil matérielle : code {code} sur {device}", flush=True)
             return True
+        print(f"code {code} sur {device} sans effet {out.strip()}", flush=True)
     return False
 
 
@@ -257,6 +270,10 @@ def check_prefs(phase, before, **allowed):
     changed = {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)}
     print(f"{phase}: différences avec home.xml d'avant la mise à jour : {changed}", flush=True)
     check(f"{phase}: préférences d'avant conservées ou migrées ({len(before)} clés)", not lost, "; ".join(lost))
+    for theme in ("light", "dark"):
+        old = before.get(f"wp_{theme}")
+        check(f"{phase}: ancien fond {theme} mis de côté (wp_{theme}_16)", after.get(f"wp_{theme}_16") == old,
+              f"{old} / {after.get(f'wp_{theme}_16')}")
     check(f"{phase}: bouton Accueil non marqué éteint", after.get("home_off") != ("boolean", "true"))
     return after
 
@@ -284,6 +301,8 @@ def centre(node):
 
 def capture_ui(phase):
     """Top bar and Plume settings. uiautomator unbinds accessibility services while it reads, so this comes after the checks."""
+    shell(f"am start -W -n {ACTIVITY}")  # whatever the Home key check left in front
+    time.sleep(3)
     nodes = ui_nodes()
     wanted = TOP_BAR if ROOT else ANY_ICON
     icons = [n for n in nodes if n.get("package") == PKG and n.get("content-desc") in wanted]
@@ -387,7 +406,8 @@ def scenario(old_apk, new_apk, repli_apk, new_code, new_name):
         shell("wm density 320")
     print("Image :", shell("getprop ro.build.fingerprint").strip(), "API", shell("getprop ro.build.version.sdk").strip())
     print("Accueil d'origine :", home_resolves())
-    print(shell("getevent -pl", check=False))  # which keyboards the Home key can come from
+    print("Clavier :", keyboard(shell("getevent -pl")))
+    print("\n".join(x for x in shell("dumpsys input").splitlines() if "KeyLayoutFile" in x))
     shell("settings put global device_provisioned 1")
     shell("settings put secure user_setup_complete 1")
     shell("settings put secure tv_user_setup_complete 1")
