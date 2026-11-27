@@ -274,6 +274,13 @@ internal fun inRow(pkg: String, hidden: Set<String>, extra: Boolean = false) = (
 /** A phone app the TV maker put on (no TV entry): All apps shows it only after Show mobile apps, the home row only when added. */
 internal fun isExtraApp(tvEntry: Boolean, systemApp: Boolean) = !tvEntry && systemApp
 
+/** Once: the two settings tiles are new, and start out of the home row, so the row is as it was. */
+internal fun hideSettingsTiles(prefs: SharedPreferences) {
+    if (prefs.getBoolean("settings_entries", false)) return
+    val hidden = prefs.getStringSet("row_hidden", emptySet())!! + setOf(MainActivity.PLUME_SETTINGS, MainActivity.ANDROID_SETTINGS)
+    prefs.edit().putBoolean("settings_entries", true).putStringSet("row_hidden", hidden).apply()
+}
+
 /**
  * Before the Sources list, an input with a signal or a CEC name was in the row without a pin. Once, on the update,
  * pin every input that was in the row so that no tile goes away. [inputs]: the input key and whether it has no signal.
@@ -495,6 +502,7 @@ class MainActivity : Activity() {
                 .putLong("wp_photo_light", photo).putLong("wp_photo_at_light", at)
                 .putBoolean("wp_shared", true).apply()
         }
+        hideSettingsTiles(prefs)
         applyTopBar()
         applyTheme()
         setUpTitle() // after the theme: the pill is styled with the theme's card colours
@@ -2880,7 +2888,7 @@ class MainActivity : Activity() {
 
     private fun pickApp(id: String, hold: Boolean, now: String) {
         // Every input counts, with or without a signal: sortedApps() has only the ones pinned to the row.
-        showPage(getString(R.string.key_open_app), (sources + sortedApps().filter { !it.pkg.startsWith(HDMI) }).map { a ->
+        showPage(getString(R.string.key_open_app), (sources + sortedApps().filter { !isOwnMark(it.pkg) }).map { a ->
             val action = if (a.pkg.startsWith(HDMI)) "hdmi:" + a.pkg.removePrefix(HDMI) else "app:" + a.pkg
             page(a.label, if (action == now) CHOSEN else "") { setAction(id, hold, action) }
         }) { pickAction(id, hold) }
@@ -3289,7 +3297,7 @@ class MainActivity : Activity() {
         pageBack = null
         settingsScrim.visibility = View.GONE
         homeFocusable(allApps.visibility != View.VISIBLE) // the PIN can open over All apps
-        (panelFrom?.takeIf { it.isAttachedToWindow } ?: findViewById(R.id.launcherSettings)).requestFocus()
+        (panelFrom?.takeIf { it.isAttachedToWindow } ?: firstTop()).requestFocus()
         panelFrom = null
         if (updateTheme) recreate()
     }
@@ -4812,8 +4820,20 @@ class MainActivity : Activity() {
                     load = { a.loadIcon(pm) },
                     extra = isExtraApp(category == Intent.CATEGORY_LEANBACK_LAUNCHER, a.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0),
                 )
-            }
+            } + settingsTiles()
     }
+
+    /**
+     * Plume settings and Android's Settings as entries of the apps list, in the style of the tiles of the inputs. They
+     * are the way back to the settings when their top bar icons are off the bar. [launch] opens them, behind the PIN.
+     */
+    private fun settingsTiles() = listOf(
+        App(PLUME_SETTINGS, "Plume", Intent(), getDrawable(R.drawable.ic_tune)!!), // short: a tile is about 13 letters wide
+        App(ANDROID_SETTINGS, getString(R.string.settings), Intent(), getDrawable(R.drawable.ic_settings)!!),
+    )
+
+    /** Entries that are not apps (the inputs, the settings): drawn from our own marks, and without App info. */
+    private fun isOwnMark(pkg: String) = pkg.startsWith(HDMI) || pkg.startsWith(SETTINGS_PREFIX)
 
     /**
      * One entry per HDMI port, keyed by the port's input id. A device that names itself over CEC (the PS5 shows up
@@ -4981,7 +5001,7 @@ class MainActivity : Activity() {
 
     /** [art] is a banner-shaped icon pack picture; it skips the size check, as packs ship small artwork. */
     private fun bannerTile(a: App, art: Drawable? = null): View? {
-        if (a.pkg.startsWith(HDMI)) return null
+        if (isOwnMark(a.pkg)) return null
         val banner = art ?: appBanner(a) ?: return null
         val w = rowTileWidth()
         if (art == null && banner.intrinsicWidth in 1 until rowTileWidth(ROW_TILES)) return null
@@ -5025,7 +5045,7 @@ class MainActivity : Activity() {
 
     /** The home row shows marks only by default (see rowNames); the All apps grid always labels them. */
     private fun appTile(a: App, labeled: Boolean = true, window: Boolean = false): View {
-        val component = if (a.pkg.startsWith(HDMI)) null else a.launch.component?.flattenToString()
+        val component = if (isOwnMark(a.pkg)) null else a.launch.component?.flattenToString()
         val bannerRow = !labeled && !window && isBannerStyle(iconStyle())
         if (bannerRow) {
             // Order: the person's uploaded banner, then banner-shaped pack art, then the app's own banner. All go
@@ -5044,19 +5064,20 @@ class MainActivity : Activity() {
             }
         }
         val logo = LOGOS[a.pkg]
-        val custom = (if (!labeled && !a.pkg.startsWith(HDMI) && !isBannerStyle(iconStyle())) AppPictures.read(this, a.pkg, banner = false) else null)
+        val custom = (if (!labeled && !isOwnMark(a.pkg) && !isBannerStyle(iconStyle())) AppPictures.read(this, a.pkg, banner = false) else null)
             ?.apply { if (!colourIcons()) colorFilter = GREYSCALE }
             ?: customIcon(a.pkg)
         val name = a.label.takeIf { labeled }
         // Colour mode keeps the same marks, tinted with the brand colour (or the colour the app's icon is mostly).
         val colour = colourIcons()
         // A banner style, an app with no banner: its own colour behind its mark in white, so the row doesn't mix pictures
-        // and grey squares. HDMI tiles keep the plain mark.
-        val onColour = !labeled && isBannerStyle(iconStyle()) && !a.pkg.startsWith(HDMI)
+        // and grey squares. HDMI and settings tiles keep the plain mark.
+        val onColour = !labeled && isBannerStyle(iconStyle()) && !isOwnMark(a.pkg)
         val t = when {
             custom != null -> tile(name, custom, false, a.pkg) { launch(a) }
             a.pkg.startsWith(HDMI) -> tile(name, a.icon, true, a.pkg,
                 tint = BRAND_COLOURS[hdmiIcon(a.label, true)]?.takeIf { colour }) { launch(a) }
+            a.pkg.startsWith(SETTINGS_PREFIX) -> tile(name, a.icon, true, a.pkg) { launch(a) }
             logo != null -> tile(name.takeIf { !logo.second }, getDrawable(logo.first)!!, true, a.pkg,
                 wordmarkInset = if (!logo.second) null else if (labeled) dp(28) else (dp(14) * rowScale()).toInt(),
                 tint = if (onColour && BRAND_COLOURS[a.pkg] != null) Color.WHITE else BRAND_COLOURS[a.pkg]?.takeIf { colour }) { launch(a) }
@@ -5373,7 +5394,7 @@ class MainActivity : Activity() {
         val apps = alive(lastApp)?.takeIf { it.parent === appRow } ?: appRow.getChildAt(0)
         val cards = if (watchScroll.visibility != View.VISIBLE) null
             else alive(lastCard) ?: (watchRow.getChildAt(0) as? ViewGroup)?.getChildAt(0)
-        val top = alive(lastTop) ?: findViewById(R.id.launcherSettings)
+        val top = alive(lastTop)?.takeIf { it.visibility == View.VISIBLE } ?: firstTop()
         val title = watchTitle.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
         val isle = isl.cue.takeIf { it.visibility == View.VISIBLE }
         return when {
@@ -5451,7 +5472,7 @@ class MainActivity : Activity() {
         ))
         holdMenu(v, listOfNotNull(
             getString(R.string.move) to { startEdit(grab = v, once = true) },
-            if (pkg.startsWith(HDMI)) null else getString(R.string.change_app_picture) to {
+            if (isOwnMark(pkg)) null else getString(R.string.change_app_picture) to {
                 appPictures(pkg, v.contentDescription.toString())
             },
             getString(R.string.remove_from_row) to {
@@ -5463,16 +5484,16 @@ class MainActivity : Activity() {
                 appRow.getChildAt(minOf(i, appRow.childCount - 1))?.requestFocus()
                 toast(getString(R.string.removed_from_row))
             },
-            if (pkg.startsWith(HDMI)) null else getString(R.string.app_info) to {
+            if (isOwnMark(pkg)) null else getString(R.string.app_info) to {
                 openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
             },
             if (canUninstall(pkg)) getString(R.string.uninstall) to { uninstall(pkg) } else null,
         ))
     }
 
-    /** Apps the user installed, and system apps that have an update on top. Never Plume or an HDMI tile. */
+    /** Apps the user installed, and system apps that have an update on top. Never Plume, an HDMI or a settings tile. */
     private fun canUninstall(pkg: String): Boolean {
-        if (pkg == packageName || pkg.startsWith(HDMI)) return false
+        if (pkg == packageName || isOwnMark(pkg)) return false
         return try {
             val flags = packageManager.getApplicationInfo(pkg, 0).flags
             flags and ApplicationInfo.FLAG_SYSTEM == 0 || flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
@@ -5628,19 +5649,24 @@ class MainActivity : Activity() {
         R.id.systemSettings to "system", R.id.launcherSettings to "plume", R.id.timerButton to "timer", R.id.powerButton to "power",
         R.id.recentsButton to "recents", R.id.screensaverButton to "screensaver", R.id.playButton to "play", R.id.batteryButton to "battery")
 
-    /** The icons the bar shows, in order: the saved list, or all of them. Plume settings is always on it. */
+    /** The icons the bar shows, in order: the saved list, or all of them. Any can go, but the bar is never empty. */
     private fun topOrder(): List<Int> {
         val all = TOP_KEYS.values.toList()
         // Power, Recent apps, Screensaver, Play and the remote's battery are not on the bar until someone adds them.
-        return keys(TopBar.parse(prefs.getString("top_bar", null), all, all - setOf("power", "recents", "screensaver", "play", "battery"), "plume"))
+        val order = keys(TopBar.parse(prefs.getString("top_bar", null), all, all - setOf("power", "recents", "screensaver", "play", "battery"), ""))
+        // Only Sources or Play left, with nothing to show: Plume settings comes back.
+        return if (order.any(::canShow)) order else order + R.id.launcherSettings
     }
 
     private fun hasSources() = sources.isNotEmpty() || cvteSourcePanel != null
 
-    /** What is really on screen: Sources stays out while there is nothing to open, Play while no show is featured, and no more than [TopBar.MAX] icons. */
-    internal fun shownTop(order: List<Int> = topOrder()) = keys(TopBar.cap(keyList(order.filter {
-        (it != R.id.sourcesButton || hasSources()) && (it != R.id.playButton || featuredTitle() != null)
-    }), "plume"))
+    /** Sources stays out while there is nothing to open, Play while no show is featured. */
+    private fun canShow(id: Int) = (id != R.id.sourcesButton || hasSources()) && (id != R.id.playButton || featuredTitle() != null)
+
+    /** What is really on screen: the icons that [canShow], and no more than [TopBar.MAX] of them. */
+    internal fun shownTop(order: List<Int> = topOrder()) = keys(TopBar.cap(keyList(order.filter(::canShow)), ""))
+
+    private fun firstTop(): View = findViewById(shownTop().first())
 
     /** Puts the icons in [order], hides the others, and gives the first one on screen no left margin. */
     private fun applyTopBar(order: List<Int> = topOrder()) {
@@ -5662,7 +5688,7 @@ class MainActivity : Activity() {
         refreshRemoteBattery()
         // Taking the focused icon out passed focus on, down to the empty app row's scroller on a cold start, and
         // then the first fill of the row did not take it. Give it back to the bar.
-        focused?.let { (if (it.visibility == View.VISIBLE) it else findViewById(shown.first())).requestFocus() }
+        focused?.let { (if (it.visibility == View.VISIBLE) it else shown.firstOrNull()?.let { id -> findViewById<View>(id) })?.requestFocus() }
     }
 
     private fun saveTopOrder(order: List<Int>) {
@@ -5768,9 +5794,9 @@ class MainActivity : Activity() {
         back.requestFocus()
     }
 
-    /** The bar icon to come back to from the panel: the last one focused on the bar, or Plume settings. */
+    /** The bar icon to come back to from the panel: the last one focused on the bar, or the first. */
     private fun barIcon(): View = lastTop?.takeIf { it.parent === wifi.parent && it.visibility == View.VISIBLE }
-        ?: findViewById(R.id.launcherSettings)
+        ?: firstTop()
 
     /** The icons not on the bar. Sources only on a TV with an input, Play only with a featured show: otherwise they would not show once added. */
     private fun trayList() = TOP_KEYS.keys.filter {
@@ -5809,13 +5835,12 @@ class MainActivity : Activity() {
         val out = swapOut
         trayName?.text = when {
             out != null -> getString(R.string.top_replaces, name, findViewById<View>(out).contentDescription)
-            id == R.id.launcherSettings -> getString(R.string.top_always, name)
             id == R.id.playButton -> "$name · ${getString(R.string.shows_with_wallpaper)}"
             else -> name
         }
         trayHint?.text = getString(when {
             out != null -> R.string.top_hint_swap
-            movingTop != null -> if (id == R.id.launcherSettings) R.string.top_hint_lifted_plume else R.string.top_hint_lifted
+            movingTop != null -> if (shownTop(topLive).size <= 1) R.string.top_hint_lifted_plume else R.string.top_hint_lifted
             inTray -> if (shownTop(topLive).size >= TopBar.MAX) R.string.top_hint_tray_full else R.string.top_hint_tray
             else -> R.string.top_hint_bar
         })
@@ -5859,10 +5884,10 @@ class MainActivity : Activity() {
         if (v.id in topLive) { v.requestFocus(); topSays(v.id) } else fillTray(focus = v.id)
     }
 
-    /** Down on a lifted icon: off the bar, into the panel. Plume settings stays. */
+    /** Down on a lifted icon: off the bar, into the panel. The last icon on screen stays. */
     private fun removeTop() {
         val v = movingTop ?: return
-        if (v.id == R.id.launcherSettings) return
+        if (shownTop(topLive).size <= 1) return
         movingTop = null
         lift(v, false)
         topLive = topLive - v.id
@@ -5890,8 +5915,8 @@ class MainActivity : Activity() {
         topSays(id)
     }
 
-    /** On a full bar the added icon can take the place of any icon but Plume settings. */
-    private fun swapTargets() = shownTop(topBefore) - R.id.launcherSettings
+    /** On a full bar the added icon can take the place of any icon. */
+    private fun swapTargets() = shownTop(topBefore)
 
     private fun showSwap(out: Int) {
         val id = swapIn ?: return
@@ -6125,6 +6150,9 @@ class MainActivity : Activity() {
     }
 
     private fun launch(a: App) {
+        // The settings tiles open as their top bar icons do: the PIN lock covers them.
+        if (a.pkg == PLUME_SETTINGS) return unlock { openLauncherSettings() }
+        if (a.pkg == ANDROID_SETTINGS) return unlock { openSettings(Settings.ACTION_SETTINGS) }
         prefs.edit().putInt("n_" + a.pkg, prefs.getInt("n_" + a.pkg, 0) + 1).putLong("t_" + a.pkg, System.currentTimeMillis()).apply()
         if (prefs.getString("sort", "manual") == "usage") appsDirty = true
         val from = currentFocus?.takeIf { it.tag == a.pkg } // the tile that was pressed, not one a remote key opened it from
@@ -6232,7 +6260,7 @@ class MainActivity : Activity() {
             textSize = if (recent) 14f else 20f
             alpha = if (recent) 0.7f else 1f
         }
-        val list = sortedApps().let { all -> if (recent) recentApps(all.filter { !it.pkg.startsWith(HDMI) },
+        val list = sortedApps().let { all -> if (recent) recentApps(all.filter { !isOwnMark(it.pkg) },
             removed = { prefs.getLong("r_${it.pkg}", 0) }) { prefs.getLong("t_${it.pkg}", 0) }
             else if (showMobileApps()) all else all.filter { !it.extra } }
         val info = findViewById<TextView>(R.id.allAppsInfo).apply {
@@ -8295,6 +8323,9 @@ class MainActivity : Activity() {
         const val WRITE_EPG ="com.android.providers.tv.permission.WRITE_EPG_DATA"
         const val TV_SETTINGS = "com.android.tv.settings"
         const val HDMI = "hdmi:" // App.pkg prefix for HDMI device tiles; the rest is the TV input id
+        const val SETTINGS_PREFIX = "settings:" // App.pkg prefix of the tiles for Plume settings and Android's Settings
+        const val PLUME_SETTINGS = "settings:plume"
+        const val ANDROID_SETTINGS = "settings:android"
         const val ROW_TILES = 8 // across at Standard size; the other sizes scale from it
         /** "Size" setting -> its name, and how many tiles fit across. 8 and 4 keep the columns over the four cards. */
         val ROW_SIZES = linkedMapOf("standard" to (R.string.size_standard to 8), "large" to (R.string.size_large to 6), "largest" to (R.string.size_largest to 4))

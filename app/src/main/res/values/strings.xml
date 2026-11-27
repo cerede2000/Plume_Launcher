@@ -157,7 +157,6 @@
     <string name="top_count">Top bar · %1$d of %2$d icons</string>
     <string name="top_more">More icons</string>
     <string name="top_all_on">Every icon is on the top bar.</string>
-    <string name="top_always">%s · always on the top bar</string>
     <string name="top_replaces">%1$s · replaces %2$s</string>
     <string name="top_hint_bar">OK  lift   ·   ▼  more icons   ·   Back  done</string>
     <string name="top_hint_lifted">◀ ▶  move   ·   OK  place   ·   ▼  remove   ·   Back  undo</string>

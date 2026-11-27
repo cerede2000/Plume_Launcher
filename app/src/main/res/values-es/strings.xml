@@ -156,7 +156,6 @@
     <string name="top_count">Barra superior · %1$d de %2$d iconos</string>
     <string name="top_more">Más iconos</string>
     <string name="top_all_on">Todos los iconos están en la barra superior.</string>
-    <string name="top_always">%s · siempre en la barra superior</string>
     <string name="top_replaces">%1$s · sustituye a %2$s</string>
     <string name="top_hint_bar">OK  tomar   ·   ▼  más iconos   ·   Atrás  listo</string>
     <string name="top_hint_lifted">◀ ▶  mover   ·   OK  colocar   ·   ▼  quitar   ·   Atrás  deshacer</string>

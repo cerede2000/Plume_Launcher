@@ -101,6 +101,19 @@ class SettingsTransferTest {
         assertFalse(inRow("com.maker.new", stored["row_hidden"] as Set<String>, extra = true))
     }
 
+    @Test fun backupKeepsTheSettingsTilesAndABarWithoutPlume() {
+        val tiles = setOf("settings:plume", "settings:android")
+        val source = SettingsTransfer.portable(mapOf("extras_moved" to true, "settings_entries" to true,
+            "order" to "settings:android,com.netflix.ninja,settings:plume", "row_hidden" to tiles,
+            "row_apps" to tiles, "row_extras" to emptySet<String>(), "top_bar" to "wifi,apps"))
+        assertEquals("settings:android,com.netflix.ninja,settings:plume", source["order"])
+        assertEquals("wifi,apps", source["top_bar"])
+        val stored = restoreRow(source, emptySet())
+        assertEquals(tiles, stored["row_hidden"])
+        assertEquals(true, stored["settings_entries"])
+        assertThrows(IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("row_hidden" to listOf("settings:other"))) }
+    }
+
     private fun restoreRow(values: Map<String, *>, extras: Set<String>): Map<String, Any?> {
         val prefs = mutableMapOf<String, Any?>("extras_moved" to true, "row_hidden" to setOf("com.maker.phone"))
         val fake = Proxy.newProxyInstance(SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, _ ->

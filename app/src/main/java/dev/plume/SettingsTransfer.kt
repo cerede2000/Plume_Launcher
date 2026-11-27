@@ -27,11 +27,16 @@ internal object SettingsTransfer {
         "wx_unit" to setOf("c", "f"),
     )
     // Backups record the source TV's apps and defaults so row_hidden keeps its meaning on another TV.
-    private val switches = setOf("glass", "colour_icons", "app_anim", "row_drop", "cw_colour", "geo_manual", "extras_moved", "all_apps_mobile")
+    private val switches = setOf("glass", "colour_icons", "app_anim", "row_drop", "cw_colour", "geo_manual", "extras_moved", "all_apps_mobile",
+        // A backup without it has no settings tiles: restored, they start out of the row again (hideSettingsTiles).
+        "settings_entries")
     private val clockFormats = ClockFormat.entries.associateBy { it.key }
     private val keys = choices.keys + switches + clockFormats.keys + setOf("order", "row_hidden", "row_extras", "row_apps", "cw_off", "row_name", "top_bar",
         "wp_every", "geo_city", "geo_lat", "geo_lon", "icon_pack")
     private val pkg = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
+
+    /** What the order and the row's lists hold: an app, or one of the settings tiles. */
+    private fun rowId(id: String) = pkg.matches(id) || id == MainActivity.PLUME_SETTINGS || id == MainActivity.ANDROID_SETTINGS
 
     @Suppress("DEPRECATION")
     fun file(context: Context): File = File(context.externalMediaDirs.firstOrNull()
@@ -40,8 +45,8 @@ internal object SettingsTransfer {
     fun portable(all: Map<String, *>): Map<String, Any> {
         val values = all.filterKeys { it in keys }.toMutableMap()
         // HDMI identifiers and automatic location results belong to this TV.
-        (values["order"] as? String)?.let { order -> values["order"] = order.split(',').filter { pkg.matches(it) }.joinToString(",") }
-        (values["row_hidden"] as? Set<*>)?.let { hidden -> values["row_hidden"] = hidden.filterIsInstance<String>().filter { pkg.matches(it) }.toSet() }
+        (values["order"] as? String)?.let { order -> values["order"] = order.split(',').filter(::rowId).joinToString(",") }
+        (values["row_hidden"] as? Set<*>)?.let { hidden -> values["row_hidden"] = hidden.filterIsInstance<String>().filter(::rowId).toSet() }
         if (values["geo_manual"] != true) for (key in listOf("geo_city", "geo_lat", "geo_lon")) values.remove(key)
         return validate(values)
     }
@@ -73,12 +78,12 @@ internal object SettingsTransfer {
                     value.toInt()
                 }
                 key in setOf("row_hidden", "row_extras", "row_apps", "cw_off") -> {
-                    require(value is Collection<*> && value.size <= 512 && value.all { it is String && pkg.matches(it) }) { "Invalid $key" }
+                    require(value is Collection<*> && value.size <= 512 && value.all { it is String && rowId(it) }) { "Invalid $key" }
                     value.filterIsInstance<String>().toSet()
                 }
                 else -> {
                     require(value is String && value.length <= 16_384 && '\u0000' !in value) { "Invalid $key" }
-                    if (key == "order") require(value.isEmpty() || value.split(',').let { it.size <= 512 && it.all(pkg::matches) }) { "Invalid order" }
+                    if (key == "order") require(value.isEmpty() || value.split(',').let { it.size <= 512 && it.all(::rowId) }) { "Invalid order" }
                     if (key == "top_bar") require(value.split(',').all { it in setOf("wifi", "sources", "apps", "system", "plume", "timer", "power", "recents", "screensaver", "play", "battery") }) { "Invalid top bar" }
                     value
                 }

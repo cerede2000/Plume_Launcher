@@ -19,6 +19,14 @@ class TopBarTest {
         assertEquals(listOf("plume"), TopBar.parse("", known, known, "plume")) // the bar is never empty
     }
 
+    @Test fun withNothingRequiredPlumeSettingsCanLeaveTheBar() {
+        assertEquals(listOf("wifi", "apps"), TopBar.parse("wifi,apps", known, known, ""))
+        assertEquals(emptyList<String>(), TopBar.parse("", known, known, "")) // the home screen puts an icon back
+        val six = listOf("wifi", "sources", "apps", "system", "timer", "plume")
+        assertEquals(six.take(5), TopBar.cap(six, ""))
+        assertEquals(listOf("wifi"), TopBar.cap(listOf("wifi"), ""))
+    }
+
     @Test fun anIconSlidesPastTheOnesOnScreen() {
         val order = listOf("wifi", "sources", "apps", "plume")
         val shown = listOf("wifi", "apps", "plume") // no input: Sources is not on screen
