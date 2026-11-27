@@ -626,6 +626,7 @@ class MainActivity : Activity() {
         if (appsDirty) refreshApps() else if (appRow.childCount == 0) renderApps()
         checkIconPack()
         refreshWatchNext()
+        stopAtStart()
         showWeather()
         ui.removeCallbacks(weatherTick)
         ui.post(weatherTick)
@@ -2882,6 +2883,7 @@ class MainActivity : Activity() {
         ) + Remap.MEDIA.map { (k, v) -> row("media:$k", getString(v.second)) } +
             Remap.SYS.map { (k, v) -> row("sys:$k", getString(v.second)) } +
             Remap.OPEN.map { (k, v) -> row("open:$k", getString(v.second)) } +
+            row("stop", getString(R.string.stop_now)) +
             row("show", getString(R.string.play_featured))
         showPage(getString(if (hold) R.string.key_long else R.string.key_short), rows) { keyPage(id, if (hold) 1 else 0) }
     }
@@ -2892,6 +2894,35 @@ class MainActivity : Activity() {
             val action = if (a.pkg.startsWith(HDMI)) "hdmi:" + a.pkg.removePrefix(HDMI) else "app:" + a.pkg
             page(a.label, if (action == now) CHOSEN else "") { setAction(id, hold, action) }
         }) { pickAction(id, hold) }
+    }
+
+    // ---------- memory: stop other apps (see Stop) ----------
+
+    private fun stopOn() = prefs.getStringSet("stop_on", emptySet())!!
+
+    /** The other home screens (on by default) and the apps picked in settings are ended when Plume starts, once per run. */
+    private fun stopHomes() = prefs.getBoolean("stop_homes", true)
+
+    private fun stopAtStart(tries: Int = 4) {
+        if (stopDone) return
+        val homes = stopHomes()
+        val picked = stopOn()
+        if (!homes && picked.isEmpty()) return
+        // The Home service binds a little after Plume at boot: ask again in a few seconds if it isn't there yet.
+        if (Stop.stop(this, (if (homes) Stop.homes(this) else emptyList()) + picked)) stopDone = true
+        else if (tries > 0) ui.postDelayed({ stopAtStart(tries - 1) }, 6_000L)
+    }
+
+    private fun pickStop() {
+        io.execute {
+            val list = Stop.candidates(this) // names come from each app's resources
+            ui.post {
+                if (isDestroyed || settingsScrim.visibility != View.VISIBLE) return@post
+                // Every app starts off: "stop_on" holds the ones switched on.
+                toggles(getString(R.string.stop_apps), list, "stop_on", getString(R.string.on), getString(R.string.off),
+                    startsOff = list.map { it.second }.toSet()) { renderSettings(R.string.stop_apps) }
+            }
+        }
     }
 
     /** While the home screen shows, a folder wallpaper moves on to its next photo when its time is up. */
@@ -3516,6 +3547,15 @@ class MainActivity : Activity() {
                 notesUnseen() -> getString(R.string.whats_new_title, myVersion())
                 else -> getString(R.string.up_to_date_row, myVersion())
             }) { showUpdates() },
+            R.string.stop_homes to Triple(getString(R.string.stop_homes), toggle(stopHomes())) {
+                prefs.edit().putBoolean("stop_homes", !stopHomes()).apply()
+                renderSettings(R.string.stop_homes)
+            },
+            R.string.stop_apps to Triple(getString(R.string.stop_apps), stopOn().size.let { if (it == 0) getString(R.string.off) else "$it" }) { pickStop() },
+            R.string.stop_now to Triple(getString(R.string.stop_now), "") {
+                closeLauncherSettings()
+                if (!Stop.all(this)) toast(getString(R.string.stop_needs_service), long = true)
+            },
             R.string.lock_layout to Triple(getString(R.string.lock_layout), toggle(lockOn())) {
                 if (!lockOn()) return@Triple setLock()
                 prefs.edit().remove("lock_pin").apply()
@@ -3613,6 +3653,7 @@ class MainActivity : Activity() {
                 listOfNotNull(R.string.home_button, R.string.default_launcher.takeIf { !googleTv() && !fireTv() }, R.string.smooth_volume.takeIf { !fireTv() },
                     R.string.recent_previews.takeIf { Build.VERSION.SDK_INT >= 30 && !fireTv() },
                     R.string.remote_low_alert, R.string.section_keys, R.string.setup_home)),
+            Triple(R.string.section_memory, on(stopHomes() || stopOn().isNotEmpty()), listOf(R.string.stop_homes, R.string.stop_apps, R.string.stop_now)),
         )
         val section = sections.firstOrNull { at in it.third }
         if (section != null) {
@@ -3681,6 +3722,7 @@ class MainActivity : Activity() {
             listOf(R.string.section_style, R.string.section_app_row, R.string.bottom_row, R.string.section_clock_weather, R.string.isl_section, R.string.section_screensaver).map(sectionRow) +
             group(R.string.group_tv) +
             sectionRow(R.string.section_remote_home) +
+            sectionRow(R.string.section_memory) +
             Triple(R.string.lock_layout, rows[R.string.lock_layout]!!, RowStyle(R.drawable.ms_lock, help = getString(R.string.lock_note))) +
             Triple(R.string.backup, page(getString(R.string.backup), "›") { showBackup() },
                 RowStyle(R.drawable.ms_folder, help = getString(R.string.help_backup))) +
@@ -8231,12 +8273,13 @@ class MainActivity : Activity() {
             R.string.isl_privacy to R.drawable.ms_visibility_off, R.string.isl_alert_apps to R.drawable.ms_checklist, R.string.isl_sports to R.drawable.ms_public,
             R.string.isl_games to R.drawable.ms_play_circle, R.string.isl_wx_rain_row to R.drawable.ms_water,
             R.string.isl_update_row to R.drawable.ms_system_update,
+            R.string.stop_homes to R.drawable.ms_home_app_logo, R.string.stop_apps to R.drawable.ms_checklist, R.string.stop_now to R.drawable.ic_memory,
         )
         val SECTION_ICONS = mapOf(
             R.string.section_style to R.drawable.ms_palette, R.string.section_clock_weather to R.drawable.ms_partly_cloudy_day,
             R.string.section_app_row to R.drawable.ms_view_carousel, R.string.bottom_row to R.drawable.ms_video_library,
             R.string.section_screensaver to R.drawable.ms_bedtime, R.string.section_remote_home to R.drawable.ms_settings_remote,
-            R.string.isl_section to R.drawable.ms_widgets,
+            R.string.isl_section to R.drawable.ms_widgets, R.string.section_memory to R.drawable.ic_memory,
         )
         /** The help line shown at the bottom of Plume settings while a row is selected. */
         val ROW_HELP = mapOf(
@@ -8247,7 +8290,7 @@ class MainActivity : Activity() {
             R.string.test_screensaver to R.string.help_preview, R.string.folder_photo_changes to R.string.help_photo_every,
             R.string.section_app_row to R.string.help_apps_row, R.string.bottom_row to R.string.help_shows_row,
             R.string.section_screensaver to R.string.help_screensaver, R.string.section_remote_home to R.string.help_remote_home,
-            R.string.section_lock to R.string.help_lock,
+            R.string.section_lock to R.string.help_lock, R.string.section_memory to R.string.help_memory,
             R.string.weather_location to R.string.help_location,
             R.string.edit_apps_row to R.string.help_rearrange, R.string.apps_in_row to R.string.help_choose_apps,
             R.string.sort_apps to R.string.help_order, R.string.icon_style to R.string.help_icon_style, R.string.icon_pack to R.string.help_icon_pack, R.string.row_size to R.string.help_row_size,
@@ -8353,6 +8396,7 @@ class MainActivity : Activity() {
         val DECELERATE = android.view.animation.DecelerateInterpolator(1.5f)
         const val SIDE_WINDOW = 0.78f // Recent apps: scale of the windows beside the selected one
         val EASE = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f) // Material's emphasized decelerate
+        private var stopDone = false // the apps to end at start were handed over, for this run of Plume
         @Volatile private var APPS: List<App>? = null
         @Volatile private var SOURCES: List<App>? = null
         private var CVTE_SOURCE_PANEL: Intent? = null

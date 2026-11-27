@@ -114,6 +114,17 @@ class SettingsTransferTest {
         assertThrows(IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("row_hidden" to listOf("settings:other"))) }
     }
 
+    @Test fun backupCarriesTheAppsToStopAndLeavesTheRemoteKeysOnThisTv() {
+        val source = SettingsTransfer.portable(mapOf("stop_homes" to false, "stop_on" to setOf("com.netflix.ninja"),
+            "keymap" to "k183\tstop\t"))
+        assertEquals(setOf("stop_homes", "stop_on"), source.keys)
+        val stored = restoreRow(source, emptySet())
+        assertEquals(false, stored["stop_homes"])
+        assertEquals(setOf("com.netflix.ninja"), stored["stop_on"])
+        assertThrows(IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("stop_on" to listOf("bad name"))) }
+        assertThrows(IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("stop_homes" to "false")) }
+    }
+
     private fun restoreRow(values: Map<String, *>, extras: Set<String>): Map<String, Any?> {
         val prefs = mutableMapOf<String, Any?>("extras_moved" to true, "row_hidden" to setOf("com.maker.phone"))
         val fake = Proxy.newProxyInstance(SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, _ ->

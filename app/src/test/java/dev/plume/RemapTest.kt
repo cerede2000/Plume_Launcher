@@ -58,6 +58,14 @@ class RemapTest {
         assertEquals(Intent.ACTION_MAIN to R.string.act_all_apps, Remap.OPEN["allapps"])
     }
 
+    @Test fun stopRunningAppsActionSurvivesSavingAndReloading() {
+        val p = FakePrefs()
+        Remap.put(p, "k183", "stop", "media:stop")
+        Remap.reset()
+        assertEquals("stop", Remap.all(p)["k183"]!!.short)
+        assertEquals("media:stop", Remap.all(p)["k183"]!!.long)
+    }
+
     @Test fun putThenAllGivesBackTheSameEntries() {
         val p = FakePrefs()
         Remap.put(p, "k183", "app:com.netflix.ninja", "sys:recents")

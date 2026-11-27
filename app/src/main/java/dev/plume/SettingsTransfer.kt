@@ -27,12 +27,12 @@ internal object SettingsTransfer {
         "wx_unit" to setOf("c", "f"),
     )
     // Backups record the source TV's apps and defaults so row_hidden keeps its meaning on another TV.
-    private val switches = setOf("glass", "colour_icons", "app_anim", "row_drop", "cw_colour", "geo_manual", "extras_moved", "all_apps_mobile",
+    private val switches = setOf("glass", "colour_icons", "app_anim", "row_drop", "cw_colour", "geo_manual", "extras_moved", "all_apps_mobile", "stop_homes",
         // A backup without it has no settings tiles: restored, they start out of the row again (hideSettingsTiles).
         "settings_entries")
     private val clockFormats = ClockFormat.entries.associateBy { it.key }
     private val keys = choices.keys + switches + clockFormats.keys + setOf("order", "row_hidden", "row_extras", "row_apps", "cw_off", "row_name", "top_bar",
-        "wp_every", "geo_city", "geo_lat", "geo_lon", "icon_pack")
+        "wp_every", "geo_city", "geo_lat", "geo_lon", "icon_pack", "stop_on")
     private val pkg = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
 
     /** What the order and the row's lists hold: an app, or one of the settings tiles. */
@@ -77,7 +77,7 @@ internal object SettingsTransfer {
                     require(value is Number && value.toDouble() in setOf(1.0, 5.0, 10.0, 15.0, 30.0, 60.0, 1440.0, 10080.0, 43200.0)) { "Invalid $key" }
                     value.toInt()
                 }
-                key in setOf("row_hidden", "row_extras", "row_apps", "cw_off") -> {
+                key in setOf("row_hidden", "row_extras", "row_apps", "cw_off", "stop_on") -> {
                     require(value is Collection<*> && value.size <= 512 && value.all { it is String && rowId(it) }) { "Invalid $key" }
                     value.filterIsInstance<String>().toSet()
                 }
