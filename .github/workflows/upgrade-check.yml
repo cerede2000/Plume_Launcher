@@ -170,15 +170,22 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-[0-9]+[^ |]*;(android-tv|google-tv);x86(_64)?' | sort -u > "$RUNNER_TEMP/images.txt"
           cat "$RUNNER_TEMP/images.txt"
-          # android-tv images have no Play Store, so adb root works.
+          # adb root, needed to write the old app's settings, only works on a userdebug (or eng) image. Take the TV
+          # image closest to the TCL's Android 14 that is one; each image's build.prop says what it is.
+          yes | "$tools/sdkmanager" "platform-tools" "emulator" > /dev/null
           image=""
-          for candidate in "system-images;android-34;android-tv;x86" "system-images;android-34;android-tv;x86_64" \
-                           "system-images;android-33;android-tv;x86_64" "system-images;android-33;android-tv;x86"; do
-            if grep -qxF "$candidate" "$RUNNER_TEMP/images.txt"; then image="$candidate"; break; fi
+          for candidate in "android-34;android-tv;x86" "android-33;android-tv;x86" "android-36;android-tv;x86_64" \
+                           "android-31;android-tv;x86" "android-30;android-tv;x86" "android-29;android-tv;x86"; do
+            candidate="system-images;$candidate"
+            grep -qxF "$candidate" "$RUNNER_TEMP/images.txt" || continue
+            yes | "$tools/sdkmanager" "$candidate" > /dev/null
+            dir="$ANDROID_HOME/${candidate//;//}"
+            type=$(grep -hE '^ro(\.system)?\.build\.(type|fingerprint)=' "$dir/build.prop" | tr '\n' ' ')
+            echo "$candidate: $type"
+            if grep -qE 'build\.type=(userdebug|eng)|:(userdebug|eng)/' <<< "$type"; then image="$candidate"; break; fi
           done
-          if [ -z "$image" ]; then echo "::error::No Android TV system image found"; exit 1; fi
+          if [ -z "$image" ]; then echo "::error::No Android TV image allows adb root"; exit 1; fi
           echo "Using $image"
-          yes | "$tools/sdkmanager" "platform-tools" "emulator" "$image" > /dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd --force -n tv -k "$image" -d tv_1080p
