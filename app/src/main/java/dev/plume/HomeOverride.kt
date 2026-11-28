@@ -345,6 +345,9 @@ class HomeOverride : AccessibilityService() {
     fun stopApps(pkgs: List<String>) {
         if (stopping || pkgs.isEmpty()) return
         cancelled = false
+        // Settings itself goes last: ending it kills the pages the others need.
+        val settings = packageManager.resolveActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)), 0)?.activityInfo?.packageName
+        val order = pkgs.sortedBy { it == settings }
         val before = freeKb()
         var ended = 0
         showCover()
@@ -365,9 +368,9 @@ class HomeOverride : AccessibilityService() {
         fun step(i: Int) {
             if (cancelled || i >= pkgs.size) return finish()
             watchStop()
-            coverLine?.text = "${i + 1} / ${pkgs.size} · ${label(pkgs[i])}"
+            coverLine?.text = "${i + 1} / ${pkgs.size} · ${label(order[i])}"
             coverBar?.progress = i
-            endOne(pkgs[i]) { ok ->
+            endOne(order[i]) { ok ->
                 if (ok) ended++
                 step(i + 1)
             }
@@ -385,7 +388,7 @@ class HomeOverride : AccessibilityService() {
 
     private fun endOne(pkg: String, done: (Boolean) -> Unit) {
         val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         val settings = packageManager.resolveActivity(page, 0)?.activityInfo?.packageName ?: return done(false)
         val stop = texts(settings, "device_apps_app_management_force_stop", "force_stop") + "Force stop"
         val ok = texts(settings, "ok", "okay") + Resources.getSystem().getString(android.R.string.ok) + "OK"
@@ -394,7 +397,8 @@ class HomeOverride : AccessibilityService() {
         } catch (e: Exception) {
             return done(false)
         }
-        poll(34, 150, { tap(settings, stop) }) { clicked ->
+        val names = listOf(label(pkg), pkg)
+        poll(34, 150, { tap(settings, stop, names) }) { clicked ->
             if (clicked != true) return@poll done(false)
             poll(20, 150, { tap(settings, ok) }) { confirmed -> stopHandler.postDelayed({ done(confirmed == true) }, 700) }
         }
@@ -409,11 +413,15 @@ class HomeOverride : AccessibilityService() {
         stopHandler.postDelayed({ poll(tries - 1, gap, attempt, then) }, gap)
     }
 
-    /** Taps the control whose text is exactly one of [texts] in the window of [pkg]: true tapped, false disabled, null not there. */
-    private fun tap(pkg: String, texts: Collection<String>): Boolean? {
+    /**
+     * Taps the control whose text is exactly one of [texts] in the window of [pkg]: true tapped, false disabled, null not there.
+     * With [page], nothing is touched until the window also shows exactly one of those: the page before may still be up.
+     */
+    private fun tap(pkg: String, texts: Collection<String>, page: List<String>? = null): Boolean? {
         val root = rootInActiveWindow?.takeIf { it.packageName == pkg } ?: return null
-        for (t in texts) for (n in root.findAccessibilityNodeInfosByText(t)) {
-            if (n.text?.toString()?.trim().equals(t.trim(), ignoreCase = true).not()) continue
+        fun exact(t: String) = root.findAccessibilityNodeInfosByText(t).filter { it.text?.toString()?.trim().equals(t.trim(), ignoreCase = true) }
+        if (page != null && page.all { exact(it).isEmpty() }) return null
+        for (t in texts) for (n in exact(t)) {
             var x: AccessibilityNodeInfo? = n
             while (x != null && !x.isClickable) x = x.parent
             if (x == null) continue
