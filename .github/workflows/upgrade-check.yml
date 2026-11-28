@@ -140,7 +140,7 @@ jobs:
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +150,26 @@ jobs:
             device: tv_1080p
             root: 0
             variant: fonctions
+          - name: tv
+            image: system-images;android-34;android-tv;x86
+            device: tv_1080p
+            root: 0
+            variant: complet
+          - name: aosp-root
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
+            variant: complet
+          - name: fond-rockies
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
+            variant: rockies
+          - name: fond-absent
+            image: system-images;android-34;default;x86_64
+            device: pixel_c
+            root: 1
+            variant: sans-fond
     steps:
       - uses: actions/checkout@v5
 

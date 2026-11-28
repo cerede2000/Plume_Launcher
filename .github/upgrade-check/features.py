@@ -285,6 +285,8 @@ def open_settings():
         return False
     ok()
     time.sleep(1)
+    if title() == S("enter_pin"):  # p6 left a PIN on
+        enter_pin()
     return back_to(S("plume_settings"))
 
 
@@ -309,6 +311,13 @@ def open_row(name, prefix=False, scope="settingsPanel"):
 def launch_other(pkg):
     shell(f"monkey -p {pkg} -c android.intent.category.LEANBACK_LAUNCHER 1", check=False)
     time.sleep(6)
+
+
+def leave_home():
+    """A full-screen app, then Home: only that stops Plume and locks it again (TV settings is a side panel over it)."""
+    launch_other("com.google.android.youtube.tv")
+    check("verrou: une appli plein écran est passée devant", not plume_front(), front())
+    return home_from_app()
 
 
 def home_from_app():
@@ -484,19 +493,29 @@ def app_label(pkg):
             "com.android.tv": "Live TV"}.get(pkg)
 
 
-def stop_and_check(phase, targets):
-    shown, gone = cover_ride(phase, appear=20)
-    if not check(f"{phase}: la couverture « Libération de la mémoire » s'affiche", shown):
-        shot(f"{phase}-sans-couverture")
-        note(f"{phase}: textes à l'écran : {texts(tree())[-12:]}")
-        return
-    check(f"{phase}: la couverture disparaît", gone)
-    time.sleep(8)
-    shot(f"{phase}-apres")
-    check(f"{phase}: Plume reste devant", plume_front() and not u.cover_up(), front())
+def force_stopped(pkg):
+    return f"Force stopping {pkg} " in adb("logcat", "-d", "-s", "ActivityManager:I")
+
+
+def stop_and_check(phase, targets, others=()):
+    """No uiautomator dump while Memory works: it does not see the accessibility window and suspends the services.
+    Screen captures at about 1 s, 3 s and at the end; ActivityManager's log says what was really stopped. [others] are
+    only reported: Settings may offer no Force stop for them."""
+    time.sleep(1)
+    shot(f"{phase}-1s")
+    time.sleep(2)
+    shot(f"{phase}-3s")
+    wait_for(lambda: all(force_stopped(p) for p in targets), 120, 1)
+    time.sleep(4)  # the cover shows its result from about 3 s to 6 s after the last app
+    shot(f"{phase}-fin")
     for pkg in targets:
-        check(f"{phase}: {pkg} arrêtée (plus de processus, stopped=true)", not pid(pkg) and stopped_flag(pkg) == "true",
-              f"pidof={pid(pkg)!r} stopped={stopped_flag(pkg)}")
+        check(f"{phase}: {pkg} arrêtée (« Force stopping » au journal, ou plus de processus)",
+              force_stopped(pkg) or not pid(pkg), f"pidof={pid(pkg)!r} stopped={stopped_flag(pkg)}")
+    for pkg in others:
+        note(f"{phase}: {pkg} : « Force stopping » {'oui' if force_stopped(pkg) else 'non'}, pidof={pid(pkg)!r}")
+    time.sleep(10)
+    shot(f"{phase}-apres")
+    check(f"{phase}: Plume reste devant, couverture partie", plume_front() and not u.cover_up(), front())
 
 
 def p3_memory(new_apk):
@@ -558,10 +577,12 @@ def p3_memory(new_apk):
     print("p3: avant l'arrêt :", [(p, pid(p), stopped_flag(p)) for p in targets], flush=True)
     check("p3: les applis tournent encore juste avant l'arrêt", all(pid(p) for p in targets),
           str([(p, pid(p)) for p in targets]))
-    adb("logcat", "-c")
     check("p3: « Arrêter les applis en cours » atteint", focus_text(S("stop_now"), scope="settingsPanel"))
+    wait_for(u.service_bound, 30, 1)  # the last dump suspended it
+    time.sleep(5)
+    adb("logcat", "-c")
     shell("input keyevent KEYCODE_DPAD_CENTER")
-    stop_and_check("p3-arret", targets)
+    stop_and_check("p3-arret", picked or targets, [p for p in targets if picked and p not in picked])
     u.check_no_crash("p3-arret")
     # The picked apps are also ended when Plume starts: an update restarts its process.
     if picked:
@@ -717,7 +738,7 @@ def to_tray(name):
 
 
 def count_line(root=None):
-    return next((t for t in texts(root if root is not None else tree()) if "icônes" in t and " sur " in t), "")
+    return next((t for t in texts(root if root is not None else tree()) if "icône" in t and " sur " in t), "")
 
 
 def permission_up():
@@ -962,9 +983,8 @@ def p6_tiles():
         time.sleep(1)
         shot("p6-pin-verrouille")
         note(f"p6: après le code : {title()} ; {texts(tree())[-6:]}")
-    # Leaving the home screen locks again.
-    u.other_app_in_front(4)
-    home_from_app()
+    # Right after choosing it, Plume deliberately does not ask: leave the home screen first.
+    leave_home()
     if tile(android, "p6-pin-android"):
         shot("p6-pin-demande")
         asked = title()
@@ -976,8 +996,7 @@ def p6_tiles():
             enter_pin()
             check("p6: le bon code ouvre les paramètres Android", wait_for(settings_front, 10), front())
             shot("p6-pin-bon")
-    u.other_app_in_front(4)
-    home_from_app()
+    leave_home()
     if tile("Plume", "p6-pin-plume"):
         asked = title()
         check("p6: la tuile « Plume » demande aussi le code", asked == S("enter_pin"), str(asked))
@@ -1056,6 +1075,13 @@ def add_play():
     return S("play_featured") in bar_list()
 
 
+def toast_record():
+    """Plume's text toast, from the notification service: a system toast is not in uiautomator's window."""
+    found = wait_for(lambda: [line.strip() for line in shell("dumpsys notification --noredact").splitlines()
+                              if "ToastRecord{" in line and PKG in line], 5, 0.5)
+    return found[0] if found else ""
+
+
 def map_red_key():
     if not (open_settings() and open_row(S("section_remote_home")) and open_row(S("section_keys")) and open_row(S("key_add"))):
         return False
@@ -1095,10 +1121,11 @@ def p5_play():
             key("BACK", pause=1)
         check("p5: touche rouge réglée sur « Lancer la série à l'affiche »", map_red_key())
         press(RED)
-        time.sleep(1)
-        root = tree()
+        record = toast_record()
         shot("p5-sans-contenu-touche")
-        note(f"p5: sans contenu, la touche réglée affiche : {texts(root)[-4:]} ; devant {front()}")
+        note(f"p5: sans contenu, toast de la touche réglée : {record!r} ; devant {front()}")
+        check(f"p5: sans contenu, la touche affiche « {S('nothing_featured')} »",
+              record and ("text=" not in record or S("nothing_featured") in record), record)
         check("p5: sans contenu, la touche ne fait rien de fâcheux (Plume reste devant)", plume_front(), front())
         u.check_no_crash("p5-sans-contenu")
 
