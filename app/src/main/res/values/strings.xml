@@ -154,7 +154,10 @@
     <string name="power_menu_failed">This TV does not open the power menu.</string>
     <string name="move">Move</string>
     <!-- Editing the top bar: the panel under the bar. ▲ ▼ ◀ ▶ are the remote's arrow keys. -->
-    <string name="top_count">Top bar · %1$d of %2$d icons</string>
+    <plurals name="top_count">
+        <item quantity="one">Top bar · %1$d of %2$d icons</item>
+        <item quantity="other">Top bar · %1$d of %2$d icons</item>
+    </plurals>
     <string name="top_more">More icons</string>
     <string name="top_all_on">Every icon is on the top bar.</string>
     <string name="top_replaces">%1$s · replaces %2$s</string>
@@ -513,7 +516,10 @@
     <string name="stop_apps">Apps to stop</string>
     <string name="stop_now">Stop running apps</string>
     <string name="freeing_memory">Freeing memory…</string>
-    <string name="freed_result">%1$d apps stopped · %2$d MB freed</string>
+    <plurals name="freed_result">
+        <item quantity="one">%1$d app stopped · %2$d MB freed</item>
+        <item quantity="other">%1$d apps stopped · %2$d MB freed</item>
+    </plurals>
     <string name="freed_none">Nothing to stop</string>
     <string name="stop_needs_service">Turn \"Plume: Home button\" off and on again in Accessibility settings, then try again</string>
 </resources>

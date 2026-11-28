@@ -153,7 +153,11 @@
     <string name="power_menu_failed">Esta TV no abre el menú de apagado.</string>
     <string name="move">Mover</string>
     <!-- Editar la barra superior: el panel bajo la barra. ▲ ▼ ◀ ▶ son las flechas del control remoto. -->
-    <string name="top_count">Barra superior · %1$d de %2$d iconos</string>
+    <plurals name="top_count">
+        <item quantity="one">Barra superior · %1$d de %2$d iconos</item>
+        <item quantity="many">Barra superior · %1$d de %2$d iconos</item>
+        <item quantity="other">Barra superior · %1$d de %2$d iconos</item>
+    </plurals>
     <string name="top_more">Más iconos</string>
     <string name="top_all_on">Todos los iconos están en la barra superior.</string>
     <string name="top_replaces">%1$s · sustituye a %2$s</string>

@@ -195,9 +195,10 @@ internal object RemoteBattery {
 
 /**
  * The top-bar glyph: a small battery filled to [level] with the number beside it (a dash when it is not known), red
- * from the alert level down. It takes the bar's ink as a colour filter like the other icons.
+ * from the alert level down. It takes the bar's ink as a colour filter like the other icons. [number] false leaves the
+ * number out, for the "Add icon" panel's square.
  */
-internal class RemoteBatteryIcon(private val density: Float, private val level: Int?, private val low: Boolean) : Drawable() {
+internal class RemoteBatteryIcon(private val density: Float, private val level: Int?, private val low: Boolean, private val number: Boolean = true) : Drawable() {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         textSize = density * 11f
@@ -206,7 +207,7 @@ internal class RemoteBatteryIcon(private val density: Float, private val level: 
     private fun dp(v: Float) = v * density
 
     // The battery, a gap, then the widest label ("100%"), measured, so the bar does not clip it and does not move with the level.
-    override fun getIntrinsicWidth() = (dp(20f) + dp(5f) + ink.measureText(RemoteBattery.label(100))).toInt() + 1
+    override fun getIntrinsicWidth() = if (number) (dp(20f) + dp(5f) + ink.measureText(RemoteBattery.label(100))).toInt() + 1 else dp(22f).toInt()
     override fun getIntrinsicHeight() = dp(20f).toInt()
 
     override fun draw(c: Canvas) {
@@ -226,7 +227,7 @@ internal class RemoteBatteryIcon(private val density: Float, private val level: 
             inner.right = inner.left + inner.width() * level.coerceIn(0, 100) / 100f
             c.drawRoundRect(inner, dp(1f), dp(1f), if (low) red else ink)
         }
-        c.drawText(RemoteBattery.label(level), left + w + dp(5f), b.exactCenterY() + ink.textSize * 0.36f, ink)
+        if (number) c.drawText(RemoteBattery.label(level), left + w + dp(5f), b.exactCenterY() + ink.textSize * 0.36f, ink)
     }
 
     override fun setAlpha(a: Int) {
@@ -242,9 +243,9 @@ internal class RemoteBatteryIcon(private val density: Float, private val level: 
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
-    // The "Add icon" menu draws its own copy, so tinting that one leaves the bar's alone.
+    // The icon's shadow draws its own copy (see iconShadow), so tinting that one leaves the bar's alone.
     override fun getConstantState() = object : ConstantState() {
-        override fun newDrawable(): Drawable = RemoteBatteryIcon(density, level, low)
+        override fun newDrawable(): Drawable = RemoteBatteryIcon(density, level, low, number)
         override fun getChangingConfigurations() = 0
     }
 }

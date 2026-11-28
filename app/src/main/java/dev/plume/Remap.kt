@@ -191,9 +191,11 @@ object Remap {
                     s.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 "stop" -> Stop.all(s)
-                "show" -> store(s).getString("wp_show_intent", null)?.let {
-                    try {
-                        s.startActivity(Intent.parseUri(it, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "show" -> {
+                    val show = store(s).getString("wp_show_intent", null)
+                    if (show == null) Toast.makeText(s, R.string.nothing_featured, Toast.LENGTH_LONG).show() // like the Play icon
+                    else try {
+                        s.startActivity(Intent.parseUri(show, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (e: Exception) { // the show's link no longer opens: its app, like the Play icon
                         store(s).getString("wp_show_pkg", null)?.let { pkg -> s.packageManager.getLeanbackLaunchIntentForPackage(pkg) }
                             ?.let { app -> s.startActivity(app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

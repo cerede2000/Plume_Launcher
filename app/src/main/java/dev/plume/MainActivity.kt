@@ -567,7 +567,7 @@ class MainActivity : Activity() {
             if (top != oldTop || bottom != oldBottom) placeRow(animate = false) // the drop is measured from the layout
         }
 
-        // Top bar: network, All apps, Android settings, launcher settings. Round, lit on focus.
+        // Top bar: network, All apps, Android settings, launcher settings. Round (a wider icon: a pill), lit on focus.
         for ((id, action) in listOf<Pair<Int, () -> Unit>>(
             R.id.wifi to { unlock { openSettings(Settings.ACTION_WIFI_SETTINGS) } },
             R.id.sourcesButton to { showSources(findViewById(R.id.sourcesButton)) },
@@ -582,7 +582,8 @@ class MainActivity : Activity() {
             R.id.batteryButton to { refreshRemoteBattery(force = true) },
         )) findViewById<ImageView>(id).apply {
             setColorFilter(fg)
-            val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+            // Half the bar's 36dp height, which Android caps at half the smaller side: a circle, or a pill when wider.
+            val ring = GradientDrawable().apply { cornerRadius = dp(18).toFloat() }
             // Lit, the icon sits on its ring, so it takes the theme colour; otherwise it's on the wallpaper (see fitInk).
             // Under the ring, the icon's shadow (see iconShadow); empty until fitInk.
             background = LayerDrawable(arrayOf(ColorDrawable(Color.TRANSPARENT), ring))
@@ -592,7 +593,7 @@ class MainActivity : Activity() {
                 // With glass a lit icon sits on a glass disc: the frost, its light and the wallpaper's tint.
                 val disc = glassActive()
                 ring.setColor(if (!focused) 0 else if (disc) glassLook().tile(lit = true) else if (dark) DARK_CARD_LIT[0] else Color.WHITE)
-                if (focused && disc) glass.add(v, v.width / 2f) else glass.remove(v)
+                if (focused && disc) glass.add(v, minOf(v.width, v.height) / 2f) else glass.remove(v)
                 if (disc) glass.kick(260) // the disc grows with the icon
                 setColorFilter(if (focused) fg else iconInk)
                 animate().scaleX(if (focused) 1.15f else 1f).scaleY(if (focused) 1.15f else 1f)
@@ -2812,10 +2813,13 @@ class MainActivity : Activity() {
 
     private fun lowName(at: Int) = if (at == 0) getString(R.string.remote_low_off) else getString(R.string.remote_low_value, at)
 
+    private fun batteryIcon(level: Int?, number: Boolean = true) =
+        RemoteBatteryIcon(resources.displayMetrics.density, level, RemoteBattery.isLow(level, lowAt()), number)
+
     private fun updateBatteryIcon() {
         val level = remoteLevel()
         val button = findViewById<ImageView>(R.id.batteryButton)
-        button.setImageDrawable(RemoteBatteryIcon(resources.displayMetrics.density, level, RemoteBattery.isLow(level, lowAt())))
+        button.setImageDrawable(batteryIcon(level))
         button.contentDescription = if (level == null) getString(R.string.remote_battery) else getString(R.string.remote_battery_value, RemoteBattery.label(level))
     }
 
@@ -3560,7 +3564,7 @@ class MainActivity : Activity() {
                 showWeather()
                 renderSettings(R.string.weather_units)
             },
-            R.string.weather_location to Triple(getString(R.string.weather_location), if (manualCity()) prefs.getString("geo_city", null) ?: "" else "Automatic") { pickCity() },
+            R.string.weather_location to Triple(getString(R.string.weather_location), if (manualCity()) prefs.getString("geo_city", null) ?: "" else getString(R.string.automatic)) { pickCity() },
             R.string.screensaver to Triple(getString(R.string.screensaver), when {
                 downloading -> getString(R.string.downloading_gallery)
                 !galleryOn() -> screensaverName()
@@ -5906,7 +5910,9 @@ class MainActivity : Activity() {
             val src = findViewById<ImageView>(id)
             row.addView(ImageView(this).apply {
                 tag = id
-                setImageDrawable(src.drawable.constantState?.newDrawable(resources)?.mutate() ?: src.drawable)
+                // The battery without its number: with it, the wide glyph shrinks to fit the panel's square.
+                setImageDrawable(if (id == R.id.batteryButton) batteryIcon(remoteLevel(), number = false)
+                    else src.drawable.constantState?.newDrawable(resources)?.mutate() ?: src.drawable)
                 contentDescription = src.contentDescription
                 setColorFilter(restInk())
                 setPadding(dp(9), dp(9), dp(9), dp(9))
@@ -5926,7 +5932,7 @@ class MainActivity : Activity() {
 
     /** The panel's lines for the icon in focus: how full the bar is, the icon's name, and what each key does now. */
     private fun topSays(id: Int, inTray: Boolean = false) {
-        trayCount?.text = getString(R.string.top_count, shownTop(topLive).size, TopBar.MAX)
+        trayCount?.text = shownTop(topLive).size.let { resources.getQuantityString(R.plurals.top_count, it, it, TopBar.MAX) }
         val name = findViewById<View>(id).contentDescription
         val out = swapOut
         trayName?.text = when {

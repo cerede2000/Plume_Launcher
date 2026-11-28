@@ -357,7 +357,7 @@ class HomeOverride : AccessibilityService() {
             coverLine?.text = ""
             stopHandler.postDelayed({ // what an ended app gives back shows a moment later
                 val freed = ((freeKb() - before) / 1024).coerceAtLeast(0)
-                coverTitle?.text = if (ended == 0) getString(R.string.freed_none) else getString(R.string.freed_result, ended, freed)
+                coverTitle?.text = if (ended == 0) getString(R.string.freed_none) else resources.getQuantityString(R.plurals.freed_result, ended, ended, freed)
                 coverBar?.progress = pkgs.size
                 stopHandler.postDelayed({ hideCover() }, 3000)
             }, 2500)
