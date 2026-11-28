@@ -140,11 +140,13 @@ jobs:
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: ${{ matrix.variant == 'fonctions' && 150 || 100 }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # A "fonctions" entry may name the sections to run, e.g. sections: 'p1,p3' for Memory alone (p1 closes the
+          # first-launch cards). Without it, all of them.
           - name: fonctions
             image: system-images;android-34;android-tv;x86
             device: tv_1080p
@@ -246,6 +248,7 @@ jobs:
           NEW_NAME: ${{ needs.build.outputs.new_name }}
           EXPECT_ROOT: ${{ matrix.root }}
           VARIANT: ${{ matrix.variant }}
+          SECTIONS: ${{ matrix.sections }}
         run: |
           echo "New source: ${{ needs.build.outputs.new_sha }}"
           RES_DIR="$RUNNER_TEMP/res" python3 -u .github/upgrade-check/features.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures

@@ -56,6 +56,9 @@ def S(name, *args):
 def selftest():
     assert unescape("L\\'accès  \\\"x\\\"") == "L'accès \"x\""
     assert '"data": [398]' in uinput_key(RED) and '"events": [1, 398, 1, 0, 0, 0]' in uinput_key(RED)
+    line = "I ActivityManager: Force stopping a.b appid=1 user={}: {}\n"
+    assert list(force_stops(line.format(0, "from pid 5"))) == ["a.b"]
+    assert not force_stops(line.format(-1, "installPackageLI") + line.format(0, "pkg removed") + line.format(0, "update pkg"))
     print("selftest ok")
 
 
@@ -336,9 +339,13 @@ def stopped_flag(pkg):
     return found.group(1) if found else "?"
 
 
+def activities(category):
+    out = shell(f"cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.{category}")
+    return {line.strip().split("/")[0] for line in out.splitlines() if "/" in line}
+
+
 def leanback():
-    out = shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
-    return sorted({line.strip().split("/")[0] for line in out.splitlines() if "/" in line})
+    return sorted(activities("LEANBACK_LAUNCHER"))
 
 
 def touch_mode():
@@ -493,29 +500,56 @@ def app_label(pkg):
             "com.android.tv": "Live TV"}.get(pkg)
 
 
-def force_stopped(pkg):
-    return f"Force stopping {pkg} " in adb("logcat", "-d", "-s", "ActivityManager:I")
+def force_stops(log):
+    """{package: its « Force stopping » line} in [log], leaving out those of an install or an update."""
+    return {found.group(1): found.group(0).strip() for found in re.finditer(r"Force stopping (\S+) .*", log)
+            if not re.search(r"user=-?\d+: .*(installPackage|update|removed)", found.group(0))}
 
 
-def stop_and_check(phase, targets, others=()):
+def stops():
+    return force_stops(adb("logcat", "-d", "-s", "ActivityManager:I"))
+
+
+def restart_plume(phase, new_apk):
+    """An update restarts Plume's process, which ends the apps again. No Home key here: under the cover it cancels."""
+    adb("logcat", "-c")
+    adb("install", "-r", new_apk, timeout=300)
+    if not wait_for(u.cover_up, 20, 1):
+        wait_for(u.service_bound, 30, 1)
+        shell(f"am start -n {u.ACTIVITY}")
+    check(f"{phase}: la couverture s'affiche", wait_for(u.cover_up, 30, 1))
+
+
+def stop_and_check(phase, targets, allowed):
     """No uiautomator dump while Memory works: it does not see the accessibility window and suspends the services.
-    Screen captures at about 1 s, 3 s and at the end; ActivityManager's log says what was really stopped. [others] are
-    only reported: Settings may offer no Force stop for them."""
+    Screen captures at about 1 s, 3 s and at the end; ActivityManager's log says what was really stopped. [targets]: the
+    apps of the list that were running, each of which needs its own « Force stopping » line. [allowed]: every package
+    Plume's list may hold; a « Force stopping » of any other one means a wrong page was tapped."""
     time.sleep(1)
     shot(f"{phase}-1s")
     time.sleep(2)
     shot(f"{phase}-3s")
-    wait_for(lambda: all(force_stopped(p) for p in targets), 120, 1)
+    seen = []
+
+    def over():  # all done, or the cover came and went: nothing more will be stopped
+        seen.append(u.cover_up())
+        done = stops()
+        return all(p in done for p in targets) or (any(seen) and not seen[-1])
+
+    wait_for(over, 120, 1)
     time.sleep(4)  # the cover shows its result from about 3 s to 6 s after the last app
     shot(f"{phase}-fin")
-    for pkg in targets:
-        check(f"{phase}: {pkg} arrêtée (« Force stopping » au journal, ou plus de processus)",
-              force_stopped(pkg) or not pid(pkg), f"pidof={pid(pkg)!r} stopped={stopped_flag(pkg)}")
-    for pkg in others:
-        note(f"{phase}: {pkg} : « Force stopping » {'oui' if force_stopped(pkg) else 'non'}, pidof={pid(pkg)!r}")
+    wait_for(lambda: not u.cover_up(), 200, 2)  # the list may go on past [targets]
     time.sleep(10)
     shot(f"{phase}-apres")
     check(f"{phase}: Plume reste devant, couverture partie", plume_front() and not u.cover_up(), front())
+    done = stops()
+    check(f"{phase}: des applis à arrêter tournaient", targets)
+    for pkg in targets:
+        check(f"{phase}: {pkg} arrêtée (sa ligne « Force stopping » au journal)", pkg in done,
+              f"pidof={pid(pkg)!r} stopped={stopped_flag(pkg)}")
+    wrong = [line for pkg, line in done.items() if pkg not in allowed]
+    check(f"{phase}: aucun autre paquet arrêté", not wrong, str(wrong))
 
 
 def p3_memory(new_apk):
@@ -578,23 +612,61 @@ def p3_memory(new_apk):
     check("p3: les applis tournent encore juste avant l'arrêt", all(pid(p) for p in targets),
           str([(p, pid(p)) for p in targets]))
     check("p3: « Arrêter les applis en cours » atteint", focus_text(S("stop_now"), scope="settingsPanel"))
+    # « Arrêter les applis en cours » ends every app Plume could list, home screens included, not only the picked ones
+    # (Stop.all); at Plume's start it is the home screens (switch on) and the picked ones.
+    others_homes = activities("HOME") - {PKG}
+    listed = (others_homes | activities("LEANBACK_LAUNCHER")) - {PKG}
+    at_start = others_homes | set(picked)
+    note(f"p3: liste visée par « Arrêter les applis en cours » : {sorted(listed)}")
+    note(f"p3: liste visée au démarrage de Plume : {sorted(at_start)}")
     wait_for(u.service_bound, 30, 1)  # the last dump suspended it
     time.sleep(5)
+    running = sorted(p for p in listed if pid(p))
+    note(f"p3: applis de la liste en marche avant « tout arrêter » : {[(p, stopped_flag(p)) for p in running]}")
     adb("logcat", "-c")
     shell("input keyevent KEYCODE_DPAD_CENTER")
-    stop_and_check("p3-arret", picked or targets, [p for p in targets if picked and p not in picked])
+    stop_and_check("p3-arret", running, listed)
     u.check_no_crash("p3-arret")
+    check("p3: deux applis choisies, pour que deux pages puissent se confondre", len(picked) >= 2, str(picked))
+    if not picked:
+        return
     # The picked apps are also ended when Plume starts: an update restarts its process.
-    if picked:
-        launch_other(picked[0])
-        alive = pid(picked[0])
-        adb("logcat", "-c")
-        adb("install", "-r", new_apk, timeout=300)
-        time.sleep(3)
-        press(172)
-        check("p3: appli choisie en marche avant le redémarrage de Plume", alive and pid(picked[0]), f"{alive} {pid(picked[0])}")
-        stop_and_check("p3-demarrage", picked[:1])
-        u.check_service("p3-demarrage")
+    launch_other(picked[0])
+    check("p3: appli choisie en marche avant le redémarrage de Plume", pid(picked[0]))
+    restart_plume("p3-demarrage", new_apk)
+    stop_and_check("p3-demarrage", picked[:1], at_start)
+    u.check_service("p3-demarrage")
+
+    def other_homes_switch(shot_name):
+        """Presses « Arrêter les autres accueils »; True when it then looks off. Its state has no text to read."""
+        reached = open_settings() and open_row(S("section_memory")) and focus_text(S("stop_homes"), scope="settingsPanel")
+        if not reached:
+            return None
+        ok()
+        now = u.pixels(shot(shot_name), box)
+
+        def differences(png):
+            return sum(a != b for a, b in zip(now, u.pixels(png, box)))
+        return differences(off) < differences(back_on)
+
+    # The picked apps alone, again and again: a page of Settings read as the next one's only shows now and then.
+    homes_off = other_homes_switch("p3-08-accueils-coupes") is True
+    check("p3: « Arrêter les autres accueils » coupé pour les répétitions", homes_off, focus_info())
+    allowed = set(picked) if homes_off else at_start
+    for turn in range(1, 4):
+        phase = f"p3-repetition-{turn}"
+        go_home()  # waits for the cover to be gone
+        for pkg in picked:
+            launch_other(pkg)
+        running = [p for p in picked if pid(p)]
+        check(f"{phase}: les applis choisies tournent avant le redémarrage de Plume", len(running) == len(picked),
+              str([(p, pid(p)) for p in picked]))
+        restart_plume(phase, new_apk)
+        stop_and_check(phase, running, allowed)
+        u.check_service(phase)
+        u.check_no_crash(phase)
+    if homes_off:
+        check("p3: « Arrêter les autres accueils » remis", other_homes_switch("p3-09-accueils-remis") is False, focus_info())
 
 
 # ---------- 2. every settings page ----------
