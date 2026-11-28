@@ -1,66 +1,70 @@
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<!-- Realistic settings written into the old Plume before the update. Keys and values as the old code (704a52c) reads them;
-     mostly non-default, so a value silently reset to its default shows. @NOW@ is replaced by the current time in ms. -->
+<!-- Settings written into the old Plume before the update. Keys and values as 1.7.1 (3037c37) reads and writes them.
+     What shows on the TV's home screen is reproduced (top bar, Shows wallpaper and its title, remote battery, the red
+     dot of the 1.8 release 1.7.1 finds in the maintainer's repository, centred row); the other settings are non-default,
+     so a value silently reset shows. @NOW@ is replaced by the current time in ms, @HIDDEN@ by the image's own apps. -->
 <map>
-    <boolean name="fork_migrated" value="true" />
-    <boolean name="fork_migrated2" value="true" />
-    <boolean name="settings_entries" value="true" />
     <boolean name="setup_shown" value="true" />
     <boolean name="inputs_moved" value="true" />
     <boolean name="tip_move" value="true" />
-    <boolean name="lang_chosen" value="true" />
-    <string name="seen_notes">1.6</string>
+    <boolean name="wp_shared" value="true" />
+    <long name="wp_photo_light" value="-1" />
+    <long name="wp_photo_at_light" value="@NOW@" />
+    <string name="seen_notes">1.7.1</string>
     <long name="upd_time" value="@NOW@" />
-    <!-- The old build found 1.8 in the maintainer's releases: a red dot on Plume settings until the update. -->
     <string name="upd_ver">1.8</string>
     <string name="upd_told">1.8</string>
 
-    <!-- Light/dark and wallpaper -->
+    <!-- Style -->
     <string name="theme">dark</string>
-    <string name="wp_dark">file:andes.jpg</string>
-    <string name="wp_light">plain:Soft white</string>
-    <string name="wp_dim">20</string>
+    <string name="glass_style">clear</string>
+    <boolean name="app_anim" value="false" />
+
+    <!-- Wallpaper: Shows from your apps, with the show on screen -->
+    <string name="wp_light">shows</string>
+    <string name="wp_dark">shows</string>
     <int name="wp_every" value="60" />
     <set name="wp_flip">
-        <string>com.netflix.ninja</string>
+        <string>com.netflix.ninja/Top 10</string>
     </set>
-    <boolean name="glass" value="false" />
+    <string name="wp_show_key">essai:Runner</string>
+    <string name="wp_show_title">Runner</string>
+    <long name="wp_show_at" value="@NOW@" />
+    <boolean name="video_keep_one" value="true" />
 
-    <!-- Top bar, with Play and the remote battery -->
-    <string name="top_bar">wifi,apps,play,battery,system,plume</string>
+    <!-- Top bar as on the TV: All apps, network, Plume settings, remote battery, Power -->
+    <string name="top_bar">apps,wifi,plume,battery,power</string>
     <int name="rb_low" value="15" />
+    <int name="rb_level" value="88" />
+    <long name="rb_at" value="@NOW@" />
 
-    <!-- Hidden apps and order -->
+    <!-- App row: hidden apps, inputs, order -->
     <set name="row_hidden">
-        <string>settings:android</string>
         <string>com.example.masquee</string>
+        <string>@HIDDEN@</string>
     </set>
-    <string name="order">settings:plume,com.netflix.ninja,com.google.android.youtube.tv,settings:android</string>
-    <string name="sort">manual</string>
-    <int name="n_com.netflix.ninja" value="42" />
-    <long name="t_com.netflix.ninja" value="1790000000000" />
-
-    <!-- Remote keys: key, short press, long press -->
-    <string name="keymap">k183&#9;media:playpause&#9;stop&#10;k184&#9;open:settings&#9;&#10;k185&#9;app:com.netflix.ninja&#9;show</string>
-    <boolean name="smooth_volume" value="false" />
-
-    <!-- Memory (only packages that are not installed, so nothing gets force-stopped during the test) -->
-    <set name="stop_on">
-        <string>com.netflix.ninja</string>
-        <string>com.amazon.amazonvideo.livingroom</string>
+    <set name="inputs_pinned">
+        <string>hdmi:com.example.tvinput/.HdmiInputService/HW1</string>
     </set>
-    <boolean name="stop_homes" value="false" />
+    <string name="order">essai.rangee.lecteur,essai.rangee.vradio,essai.rangee.smart,essai.rangee.wholphin,essai.rangee.freetv</string>
+    <string name="sort">usage</string>
+    <int name="n_essai.rangee.freetv" value="50" />
+    <int name="n_essai.rangee.wholphin" value="40" />
+    <int name="n_essai.rangee.smart" value="30" />
+    <int name="n_essai.rangee.vradio" value="20" />
+    <int name="n_essai.rangee.lecteur" value="10" />
+    <long name="t_essai.rangee.freetv" value="1790000000000" />
+    <string name="row_size">large</string>
+    <string name="row_align">centre</string>
+    <string name="names">always</string>
+    <string name="icon_style">bannermono</string>
 
-    <!-- Rows -->
+    <!-- Shows row -->
     <string name="cards_rows">title</string>
     <string name="cards_src">watchnext</string>
     <string name="row_show">down</string>
     <boolean name="row_drop" value="true" />
-    <string name="row_align">center</string>
     <string name="row_name">Reprendre</string>
-    <string name="names">always</string>
-    <string name="icon_style">bannermono</string>
-    <boolean name="app_anim" value="false" />
     <boolean name="cw_colour" value="true" />
     <set name="cw_off">
         <string>com.example.sans.cartes</string>
@@ -71,6 +75,23 @@
     <set name="hidden_watch">
         <string>com.netflix.ninja:Une serie masquee</string>
     </set>
-    <string name="weather">off</string>
-    <string name="wx_unit">c</string>
+
+    <!-- Clock and weather -->
+    <string name="clock_style">serif</string>
+    <string name="clock_size">60</string>
+    <string name="weather">c</string>
+    <string name="wx_unit">f</string>
+    <boolean name="geo_manual" value="true" />
+    <string name="geo_city">Lyon</string>
+    <float name="geo_lat" value="45.76" />
+    <float name="geo_lon" value="4.84" />
+
+    <!-- Screensaver -->
+    <string name="ss_folder">folder:42:Vacances</string>
+    <string name="prev_screensaver">com.android.dreams.basic/com.android.dreams.basic.Colors</string>
+
+    <!-- Remote keys (key, short press, long press), smooth volume, PIN lock (1234) -->
+    <string name="keymap">k183&#9;media:playpause&#9;sys:power&#10;k184&#9;open:settings&#9;&#10;k185&#9;app:com.netflix.ninja&#9;open:network&#10;k186s401&#9;none&#9;</string>
+    <boolean name="smooth_volume" value="true" />
+    <string name="lock_pin">0011223344556677:7e2e781710488355ad07d8781778ee33f58133545a5bd0f0541d170a2ce1e41d</string>
 </map>

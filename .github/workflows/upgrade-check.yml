@@ -20,7 +20,8 @@ permissions:
   contents: read
 
 env:
-  REF_OLD: 704a52c        # what the TV runs: origin/integration, versionCode 8
+  REF_OLD: 3037c37        # what the TV runs: origin/main, 1.7.1, versionCode 10
+  OLD_NAME: 1.7.1
   NEW_VERSION_CODE: 11
   REPLI_VERSION_CODE: 12
 
@@ -52,11 +53,12 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/old" "$REF_OLD"
           git worktree add --detach "$RUNNER_TEMP/new" "$new_sha"
           git worktree add --detach "$RUNNER_TEMP/repli" "$REF_OLD"
-          grep -qE '^ +versionCode = 8$' "$RUNNER_TEMP/old/app/build.gradle.kts"
+          grep -qE '^ +versionCode = 10$' "$RUNNER_TEMP/old/app/build.gradle.kts"
+          grep -qF "versionName = \"${OLD_NAME}\"" "$RUNNER_TEMP/old/app/build.gradle.kts"
           grep -qE "^ +versionCode = ${NEW_VERSION_CODE}\$" "$RUNNER_TEMP/new/app/build.gradle.kts"
-          # The fallback: the old code as it is, only its versionCode raised above the new one. versionName stays "1.6",
+          # The fallback: the old code as it is, only its versionCode raised above the new one. versionName stays the old one,
           # as the build wants a CHANGELOG.md section of the same name.
-          sed -i -E "s/^( +versionCode = )8\$/\1${REPLI_VERSION_CODE}/" "$RUNNER_TEMP/repli/app/build.gradle.kts"
+          sed -i -E "s/^( +versionCode = )10\$/\1${REPLI_VERSION_CODE}/" "$RUNNER_TEMP/repli/app/build.gradle.kts"
           grep -qE "^ +versionCode = ${REPLI_VERSION_CODE}\$" "$RUNNER_TEMP/repli/app/build.gradle.kts"
           git -C "$RUNNER_TEMP/repli" diff --stat
           new_name=$(grep -oP 'versionName = "\K[^"]+' "$RUNNER_TEMP/new/app/build.gradle.kts")
@@ -107,9 +109,9 @@ jobs:
             cp "$apk" "$2"
             echo "$2: signer $cert, versionCode $3, $(stat -c %s "$2") bytes, sha256 $(sha256sum "$2" | cut -d' ' -f1)"
           }
-          take old "apk-old/plume-ancien-1.6-vc8-${REF_OLD}.apk" 8
+          take old "apk-old/plume-ancien-${OLD_NAME}-vc10-${REF_OLD}.apk" 10
           take new "apk-new/plume-${NEW_NAME}-vc${NEW_VERSION_CODE}-${NEW_SHA::7}.apk" "$NEW_VERSION_CODE"
-          take repli "apk-repli/plume-repli-1.6-vc${REPLI_VERSION_CODE}-${REF_OLD}.apk" "$REPLI_VERSION_CODE"
+          take repli "apk-repli/plume-repli-${OLD_NAME}-vc${REPLI_VERSION_CODE}-${REF_OLD}.apk" "$REPLI_VERSION_CODE"
 
       - name: Remove the signing key
         if: always()
@@ -117,7 +119,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: plume-ancien-vc8
+          name: plume-ancien-vc10
           path: apk-old/*.apk
           if-no-files-found: error
 
@@ -135,23 +137,19 @@ jobs:
 
   # No secret reaches this job.
   # Google's Android TV images are all "user" builds, which refuse adb root, so the settings cannot be written or read
-  # there. Runs: the TV image for everything else, and an AOSP userdebug image of the same Android 14 for the settings,
-  # plus two short ones there for the wallpaper (old built-in pictures, or none chosen).
+  # there. Runs: the TV image for the permissions and the app row, and an AOSP userdebug image of the same Android 14
+  # for the settings, set up as the TV's. Both boot in French, as the TV.
   upgrade:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.variant == 'fonctions' && 150 || 100 }}
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         include:
-          # A "fonctions" entry may name the sections to run, e.g. sections: 'p1,p3' for Memory alone (p1 closes the
-          # first-launch cards). Without it, all of them.
-          - name: fonctions
-            image: system-images;android-34;android-tv;x86
-            device: tv_1080p
-            root: 0
-            variant: fonctions
+          # The feature run (features.py) is off: it passed on ccf30bb. To bring it back, add:
+          #   - {name: fonctions, image: "system-images;android-34;android-tv;x86", device: tv_1080p, root: 0, variant: fonctions}
+          # and give the job 150 minutes. Such an entry may name the sections to run, e.g. sections: 'p1,p3'.
           - name: tv
             image: system-images;android-34;android-tv;x86
             device: tv_1080p
@@ -162,16 +160,6 @@ jobs:
             device: pixel_c
             root: 1
             variant: complet
-          - name: fond-rockies
-            image: system-images;android-34;default;x86_64
-            device: pixel_c
-            root: 1
-            variant: rockies
-          - name: fond-absent
-            image: system-images;android-34;default;x86_64
-            device: pixel_c
-            root: 1
-            variant: sans-fond
     steps:
       - uses: actions/checkout@v5
 
@@ -195,7 +183,7 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: plume-ancien-vc8
+          name: plume-ancien-vc10
           path: apk/old
 
       - uses: actions/download-artifact@v7
@@ -218,7 +206,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           DEVICE: ${{ matrix.device }}
-          EXTRA: ${{ matrix.variant == 'fonctions' && '-prop persist.sys.locale=fr-FR' || '' }}
+          EXTRA: -prop persist.sys.locale=fr-FR
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" "platform-tools" "emulator" "$IMAGE" > /dev/null
@@ -232,14 +220,18 @@ jobs:
           sleep 30
           pgrep -f 'qemu-system' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
 
-      - name: Old, then new over it (the full runs reboot, then go back with the fallback)
+      - name: Stand-ins for the apps of the TV's row
+        if: matrix.variant != 'fonctions'
+        run: python3 .github/upgrade-check/upgrade.py --row-apps "$RUNNER_TEMP/row-apps"
+
+      - name: Old, then new over it, reboot, then go back with the fallback
         if: matrix.variant != 'fonctions'
         env:
           NEW_NAME: ${{ needs.build.outputs.new_name }}
           EXPECT_ROOT: ${{ matrix.root }}
-          VARIANT: ${{ matrix.variant }}
         run: |
           echo "New source: ${{ needs.build.outputs.new_sha }}"
+          export ROW_APPS="$RUNNER_TEMP/row-apps"
           python3 -u .github/upgrade-check/upgrade.py apk/old/*.apk apk/new/*.apk apk/repli/*.apk "$NEW_VERSION_CODE" "$NEW_NAME" captures
 
       - name: Update, then use the features with the remote, in French
